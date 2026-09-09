@@ -146,11 +146,47 @@ class JobManager:
         final_status, final_msg = "done", ""
         cur = {"an": "", "hn": "", "ptname": ""}
 
+        # รายชื่อแยกตามเหตุผล เอาไว้สรุปให้เภสัชกรอ่านตอนจบงาน (ต้องประกาศนอก try
+        # เพราะบล็อก finally ที่เขียนสรุปลง DB ต้องใช้ได้แม้พังตั้งแต่ยังไม่เริ่มวน)
+        report = {"allergy": [], "review": [], "unknown": [], "skip": [], "fail": []}
+
         def safe_log(step: str, status: str, message: str) -> None:
             try:
                 db.add_log(run_id, cur["an"], cur["hn"], cur["ptname"], step, status, message)
             except Exception:
                 traceback.print_exc()
+
+        def who(p: dict) -> str:
+            name = str(p.get("ptname") or "").strip()
+            line = f"HN {p.get('hn') or '-'}"
+            if p.get("an"):
+                line += f" / AN {p.get('an')}"
+            return line + (f" — {name}" if name else "")
+
+        def note(bucket: str, p: dict, detail: str = "") -> None:
+            report[bucket].append(who(p) + (f" ({detail})" if detail else ""))
+
+        def summary_lines() -> list:
+            head = (
+                f"สรุปงาน: สำเร็จ {ok} · ข้าม {skip} · พลาด {fail} "
+                f"จากทั้งหมด {len(patients)} คน"
+            )
+            if report["allergy"]:
+                head += f" — ในจำนวนนี้ข้ามเพราะแพ้ยา {len(report['allergy'])} คน"
+            lines = [head]
+            for key, title in (
+                ("allergy", "ข้ามเพราะมีคำเตือน/Note เรื่องแพ้ยา (ไม่ได้เพิ่มยาให้ ต้องคีย์เอง)"),
+                ("review", "ต้องให้เภสัชกรเข้าไปอ่านและตัดสินใจเอง"),
+                ("unknown", "กดบันทึกไปแล้วแต่ไม่รู้ผล — ต้องเข้าไปตรวจใน HosXP ก่อนคีย์ซ้ำ"),
+                ("fail", "คีย์ไม่สำเร็จ (ลองใหม่แล้วยังไม่ผ่าน)"),
+                ("skip", "ข้ามด้วยเหตุอื่น"),
+            ):
+                items = report[key]
+                if not items:
+                    continue
+                lines.append(f"{title} — {len(items)} คน:")
+                lines += [f"    {n}. {x}" for n, x in enumerate(items, 1)]
+            return lines
 
         try:
             from .robot.ipd_addmed import (
@@ -158,6 +194,7 @@ class JobManager:
                 CancelledMidPatient,
                 ChartDirtyError,
                 StepFailed,
+                recover_screen,
                 run_patient,
             )
             from .robot.session import (
@@ -168,6 +205,7 @@ class JobManager:
                 PopupSkipPatient,
                 RobotError,
                 StepTimeout,
+                orphan_threads_alive,
             )
 
             settings = load_settings()
@@ -175,7 +213,10 @@ class JobManager:
             breaker = robot_cfg.get("circuit_breaker", {})
             pause_after = max(1, int(breaker.get("pause_after_fails", 3)))
             pause_secs = float(breaker.get("pause_seconds", 60))
-            abort_after = int(breaker.get("abort_after_fails", 6))
+            abort_after = int(breaker.get("abort_after_fails", 0))  # 0 = ไม่หยุดงานเอง
+            recovery_cfg = robot_cfg.get("recovery", {}) or {}
+            max_attempts = max(1, int(recovery_cfg.get("max_attempts_per_patient", 2)))
+            orphan_wait = float(recovery_cfg.get("orphan_wait_seconds", 120))
             between = float(robot_cfg.get("timing", {}).get("between_patients", 1.0))
             dedup_hours = int(robot_cfg.get("dedup_window_hours", 20))
             patient_key = robot_cfg.get("ipd_form", {}).get("patient_key", "hn")
@@ -203,6 +244,30 @@ class JobManager:
 
             self._set(phase="connect")
             safe_log("start", "info", f"เริ่มงาน {'(โหมดทดสอบ)' if dry_run else '(คีย์จริง)'} ทั้งหมด {len(patients)} คน")
+
+            # ด่านเดียวที่ยัง "ไม่ยอมเริ่ม": ต้องไม่มีคำสั่งค้างจากงานก่อนหน้าที่อาจไปถึง HosXP ทีหลัง
+            # ระหว่างงานนี้ ถ้าคำสั่งเก่าโผล่ไปตกใส่คนไข้คนใหม่ = คีย์ยาผิดคน ซึ่งย้อนกลับไม่ได้
+            # (ต่างจากการติดขัดระหว่างทาง ที่ตอนนี้จะกู้หน้าจอแล้วไปต่อเสมอ ไม่หยุดงาน)
+            stuck = orphan_threads_alive()
+            if stuck:
+                safe_log(
+                    "start",
+                    "retry",
+                    f"ยังมีคำสั่งค้างจากงานก่อนหน้า {stuck} รายการ "
+                    f"— รอให้จบก่อนเริ่ม (ไม่เกิน {int(orphan_wait)} วินาที)",
+                )
+                waited = 0.0
+                while orphan_threads_alive() and waited < orphan_wait:
+                    if self._cancel.wait(2.0):
+                        break
+                    waited += 2.0
+                stuck = orphan_threads_alive()
+            if stuck:
+                raise RuntimeError(
+                    f"ยังมีคำสั่งค้างจากงานก่อนหน้า {stuck} รายการที่อาจไปถึง HosXP ทีหลัง "
+                    "— ยังเริ่มงานใหม่ไม่ได้เพราะเสี่ยงคีย์ผิดคน ให้ตรวจว่า HosXP ตอบสนองปกติแล้วลองใหม่ "
+                    "ถ้ายังไม่หายให้ปิดโปรแกรมนี้แล้วเปิดใหม่"
+                )
             session = HosxpSession(settings, safe_log)
             session.connect()
             safe_log("start", "info", "ตรวจว่าหน้า IPD Medication Profile เปิดอยู่")
@@ -247,6 +312,7 @@ class JobManager:
 
                 if not p.get(patient_key):
                     skip += 1
+                    note("skip", p, f"ไม่มี {patient_key.upper()}")
                     safe_log("start", "skip", f"ไม่มี {patient_key.upper()} ของคนไข้รายนี้ — ข้าม")
                     self._set(done=i + 1, ok=ok, fail=fail, skip=skip)
                     continue
@@ -254,6 +320,7 @@ class JobManager:
                 # กันคีย์ซ้ำชั้นสุดท้าย (หน้าเว็บกรองให้แล้วรอบหนึ่ง) — เทียบทั้ง AN และ HN
                 if not dry_run and is_done(p, done_index):
                     skip += 1
+                    note("skip", p, "คีย์สำเร็จไปแล้วก่อนหน้านี้")
                     safe_log("start", "skip", "คนไข้รายนี้คีย์สำเร็จไปแล้ว — ข้ามเพื่อกันยาออกซ้ำ")
                     self._set(done=i + 1, ok=ok, fail=fail, skip=skip)
                     continue
@@ -261,6 +328,7 @@ class JobManager:
                 # เคยจบแบบไม่รู้ผลการบันทึก — ห้ามคีย์ซ้ำอัตโนมัติ ต้องให้คนไปตรวจใน HosXP ก่อน
                 if not dry_run and needs_review(p, done_index):
                     skip += 1
+                    note("review", p, "ค้างสถานะ 'ต้องตรวจเอง' จากรอบก่อน")
                     safe_log(
                         "start",
                         "skip",
@@ -269,13 +337,66 @@ class JobManager:
                     self._set(done=i + 1, ok=ok, fail=fail, skip=skip)
                     continue
 
+                # ลองคีย์คนนี้ (ลองใหม่ได้ถ้ากู้หน้าจอกลับมาที่หน้าคีย์ HN ได้จริง)
+                #
+                # นโยบายที่ตกลงกันไว้: "ห้ามหยุดทั้งงาน" — ติดตรงไหนก็ตาม ให้พยายามกลับมาที่
+                # หน้าคีย์ HN แล้วลองใหม่ ถ้ากลับมาไม่ได้ก็ข้ามไปคนถัดไป
+                # ข้อยกเว้นเดียวที่ยังยึดไว้: ถ้ากดบันทึกไปแล้วและไม่รู้ผล ห้ามลองใหม่เด็ดขาด
+                # เพราะยาอาจออกไปแล้ว การลองใหม่ = ยาออกซ้ำ ซึ่งย้อนกลับไม่ได้
+                def attempt_patient():
+                    """คืน (ชนิดผลลัพธ์, รายละเอียด) — ไม่โยน exception ยกเว้นตอนถูกสั่งหยุด"""
+                    for attempt in range(1, max_attempts + 1):
+                        # เซสชันเคยค้าง = อาจมีคำสั่งเก่าที่ยังไปไม่ถึง HosXP ถ้าสั่งงานต่อตอนนี้
+                        # คำสั่งเก่าอาจไปตกใส่คนไข้คนใหม่ = คีย์ผิดคน จึงต้องรอให้เคลียร์ก่อนเสมอ
+                        if session.poisoned and not session.try_recover_from_timeout(orphan_wait):
+                            return "fail", (
+                                "ยังมีคำสั่งค้างที่อาจไปถึง HosXP ทีหลัง — ข้ามคนนี้ไว้ก่อนเพื่อกันคีย์ผิดคน "
+                                "(จะลองคนถัดไปเรื่อย ๆ และกลับมาทำต่อทันทีที่เคลียร์)"
+                            )
+                        try:
+                            return "ok", run_patient(session, p, dry_run, cancel_check)
+                        except CancelledMidPatient:
+                            raise
+                        except AmbiguousSaveError as e:
+                            recover_screen(session, "บันทึกแล้วแต่ไม่รู้ผล")
+                            return "unknown", str(e)
+                        except PopupSkipPatient as e:
+                            recover_screen(session)
+                            return "skip", e
+                        except PopupReviewPatient as e:
+                            recover_screen(session)
+                            return "review", e
+                        except Exception as e:
+                            if isinstance(e, StepTimeout):
+                                # รอให้คำสั่งที่ค้างตายก่อน แล้วค่อยแตะหน้าจอ ไม่งั้นกู้ยังไงก็ไม่ผ่าน
+                                cleared = session.try_recover_from_timeout(orphan_wait)
+                            else:
+                                cleared = True
+                            recovered = cleared and recover_screen(session, str(e)[:150])
+                            retryable = recovered and not isinstance(e, ConfigError)
+                            if attempt < max_attempts and retryable:
+                                safe_log(
+                                    "retry",
+                                    "retry",
+                                    f"พลาดครั้งที่ {attempt}: {e} — กลับมาหน้าคีย์ HN ได้แล้ว ลองคนนี้ใหม่อีกครั้ง",
+                                )
+                                continue
+                            detail = str(e)
+                            if not recovered:
+                                detail += " (กู้หน้าจอกลับมาหน้าคีย์ HN ไม่ได้ จึงไม่ลองซ้ำ — ข้ามไปคนถัดไป)"
+                            if isinstance(e, (StepFailed, PopupNeedsHuman, ChartDirtyError, StepTimeout,
+                                              ConfigError, RobotError)):
+                                return "fail", detail
+                            return "fail", f"ข้อผิดพลาดไม่คาดคิด: {detail}\n{traceback.format_exc(limit=3)}"
+                    return "fail", "ลองครบจำนวนครั้งที่ตั้งไว้แล้วยังไม่สำเร็จ"
+
                 try:
                     safe_log(
                         "start",
                         "info",
                         f"เริ่มคีย์ {patient_key.upper()} {p.get(patient_key)} ({p.get('ptname', '')})",
                     )
-                    msg = run_patient(session, p, dry_run, cancel_check)
+                    kind, payload = attempt_patient()
                 except CancelledMidPatient:
                     final_status = "cancelled"
                     safe_log(
@@ -284,73 +405,8 @@ class JobManager:
                         "ถูกสั่งหยุดระหว่างคีย์คนนี้ — ตรวจหน้าจอ HosXP ว่ามีรายการค้างไม่ได้บันทึกหรือไม่",
                     )
                     break
-                except AmbiguousSaveError as e:
-                    # กดบันทึกไปแล้วแต่ไม่รู้ว่าสำเร็จหรือไม่ — ห้ามเดา ห้ามทำต่อ
-                    # และต้องบันทึกไว้ว่า "ไม่รู้ผล" เพื่อไม่ให้รอบหน้าคีย์ซ้ำให้คนนี้อัตโนมัติ
-                    fail += 1
-                    marked, mark_err = mark(p, "unknown")
-                    final_status = "error"
-                    final_msg = str(e)
-                    if not marked:
-                        final_msg += f" (บันทึกสถานะ 'ไม่รู้ผล' ลงฐานข้อมูลไม่สำเร็จด้วย: {mark_err})"
-                    safe_log("save", "fail", final_msg)
-                    break
-                except ChartDirtyError as e:
-                    # แก้ชาร์ตค้างไว้แต่ยังไม่บันทึก — ไปคนถัดไปไม่ได้ ต้องให้คนไปเคลียร์หน้าจอก่อน
-                    fail += 1
-                    final_status, final_msg = "error", str(e)
-                    safe_log("chart", "fail", str(e))
-                    break
-                except PopupReviewPatient as e:
-                    # คำเตือนที่เภสัชกรต้องอ่านเอง (เช่น Drug Interaction) แต่ปิดหน้าต่างแล้วหน้าจอปกติ
-                    # จึงไม่หยุดทั้งงาน — ติดธง "ต้องตรวจเอง" ให้คนนี้ (กันคีย์ซ้ำ) แล้วทำคนถัดไปต่อ
-                    # ถ้าหยุดทั้งงาน คนที่เหลืออีกหลายร้อยคนจะไม่ได้ยา เพราะคนเดียวที่ต้องให้คนดู
-                    fail += 1
-                    consecutive_fails = 0  # ไม่ใช่อาการระบบพัง จึงไม่นับเข้า circuit breaker
-                    marked, mark_err = mark(p, "unknown")
-                    msg = str(e)
-                    if not marked:
-                        msg += (
-                            f" (บันทึกสถานะ 'ต้องตรวจเอง' ลงฐานข้อมูลไม่สำเร็จ: {mark_err} "
-                            "— ต้องจดคนไข้รายนี้ไว้เองด้วย)"
-                        )
-                    safe_log("review", "fail", msg)
-                except PopupSkipPatient as e:
-                    # ไม่ใช่ความผิดพลาดของระบบ (เช่นเวชระเบียนถูกคนอื่นเปิดค้าง) — ข้ามคนนี้ ทำคนถัดไปต่อ
-                    skip += 1
-                    consecutive_fails = 0
-                    safe_log("popup", "skip", str(e))
-                except PopupNeedsHuman as e:
-                    fail += 1
-                    final_status, final_msg = "error", str(e)
-                    safe_log("popup", "fail", str(e))
-                    break
-                except StepTimeout as e:
-                    # HosXP ไม่ตอบสนอง — คำสั่งที่ค้างอยู่อาจไปถึง HosXP ทีหลังโดยไม่มีใครคุม
-                    # จึงห้ามรันงานใหม่ในโปรเซสนี้อีก จนกว่าจะปิดโปรแกรมแล้วเปิดใหม่
-                    fail += 1
-                    final_status, final_msg = "error", str(e)
-                    safe_log("timeout", "fail", str(e))
-                    self._block(
-                        "เคยมีขั้นตอนค้างระหว่างสั่งงาน HosXP — ไปตรวจหน้าจอ HosXP ให้เรียบร้อยก่อน "
-                        "(ปิด dialog ที่ค้าง / ดูว่ามีรายการยาค้างไม่ได้บันทึกหรือไม่) "
-                        "แล้วกดปุ่ม 'ตรวจหน้าจอ HosXP แล้ว — ปลดล็อก' ด้านล่างนี้เพื่อรันต่อ"
-                    )
-                    break
-                except ConfigError as e:
-                    fail += 1
-                    final_status, final_msg = "error", str(e)
-                    safe_log("config", "fail", str(e))
-                    break  # ปัญหา config กระทบทุกคน — หยุดทั้งงาน
-                except (StepFailed, RobotError) as e:
-                    fail += 1
-                    consecutive_fails += 1
-                    safe_log("finish", "fail", str(e))
-                except Exception as e:
-                    fail += 1
-                    consecutive_fails += 1
-                    safe_log("finish", "fail", f"ข้อผิดพลาดไม่คาดคิด: {e}\n{traceback.format_exc(limit=3)}")
-                else:
+
+                if kind == "ok":
                     # ถึงตรงนี้ = ยาถูกบันทึกใน HosXP แล้ว (ย้อนกลับไม่ได้)
                     # ห้ามให้ exception หลังจากนี้ตกไปเป็น fail ธรรมดา เพราะจะกลายเป็นคีย์ซ้ำรอบหน้า
                     ok += 1
@@ -358,18 +414,66 @@ class JobManager:
                     if not dry_run:
                         marked, mark_err = mark(p, "done")
                         if not marked:
+                            # อันเดียวที่ยังหยุดทั้งงาน: บันทึกยาสำเร็จแต่จดกันคีย์ซ้ำไม่ได้
+                            # ถ้าปล่อยไปต่อ รอบหน้าจะคีย์ยาให้คนนี้ซ้ำอีกโดยไม่มีใครรู้
                             final_status, final_msg = (
                                 "error",
                                 f"{dedup_key(p)} บันทึกยาใน HosXP สำเร็จแล้ว "
                                 f"แต่บันทึกตารางกันคีย์ซ้ำไม่ได้: {mark_err} — ห้ามรันซ้ำจนกว่าจะตรวจสอบ",
                             )
                             safe_log("finish", "fail", final_msg)
+                            note("fail", p, "บันทึกยาสำเร็จแต่จดกันคีย์ซ้ำไม่ได้")
                             break
-                    safe_log("finish", "ok", msg)
+                    safe_log("finish", "ok", payload)
 
-                self._set(done=i + 1, ok=ok, fail=fail, skip=skip)
+                elif kind == "skip":
+                    # ตั้งใจข้าม ไม่ใช่ระบบพัง (แพ้ยา / ไม่มีรายการยา / เวชระเบียนถูกคนอื่นเปิดค้าง)
+                    skip += 1
+                    consecutive_fails = 0
+                    reason = getattr(payload, "reason", "") or "อื่น ๆ"
+                    note("allergy" if "แพ้" in reason else "skip", p, reason)
+                    safe_log("popup", "skip", f"[{reason}] {payload}")
 
-                if consecutive_fails >= abort_after:
+                elif kind == "review":
+                    # คำเตือนที่เภสัชกรต้องอ่านเอง (เช่น Drug Interaction) — ปิดหน้าต่างแล้วหน้าจอปกติ
+                    # ติดธง "ต้องตรวจเอง" ให้คนนี้ (กันคีย์ซ้ำ) แล้วทำคนถัดไปต่อ
+                    fail += 1
+                    consecutive_fails = 0  # ไม่ใช่อาการระบบพัง จึงไม่นับเข้า circuit breaker
+                    reason = getattr(payload, "reason", "") or "ต้องตรวจเอง"
+                    marked, mark_err = mark(p, "unknown")
+                    detail = str(payload)
+                    if not marked:
+                        detail += (
+                            f" (บันทึกสถานะ 'ต้องตรวจเอง' ลงฐานข้อมูลไม่สำเร็จ: {mark_err} "
+                            "— ต้องจดคนไข้รายนี้ไว้เองด้วย)"
+                        )
+                    note("allergy" if "แพ้" in reason else "review", p, reason)
+                    safe_log("review", "fail", detail)
+
+                elif kind == "unknown":
+                    # กดบันทึกไปแล้วแต่ไม่รู้ว่าสำเร็จหรือไม่ — ห้ามลองใหม่ ห้ามเดา
+                    # ต้องจดว่า "ไม่รู้ผล" เพื่อไม่ให้รอบหน้าคีย์ซ้ำให้คนนี้อัตโนมัติ แล้วไปคนถัดไป
+                    fail += 1
+                    consecutive_fails = 0
+                    marked, mark_err = mark(p, "unknown")
+                    detail = str(payload)
+                    if not marked:
+                        detail += f" (บันทึกสถานะ 'ไม่รู้ผล' ลงฐานข้อมูลไม่สำเร็จด้วย: {mark_err})"
+                    note("unknown", p)
+                    safe_log("save", "fail", detail)
+
+                else:
+                    fail += 1
+                    consecutive_fails += 1
+                    note("fail", p)
+                    safe_log("finish", "fail", str(payload))
+
+                self._set(
+                    done=i + 1, ok=ok, fail=fail, skip=skip, allergy=len(report["allergy"])
+                )
+
+                # abort_after = 0 คือ "ไม่หยุดงานเอง" ตามนโยบายห้ามหยุด process
+                if abort_after > 0 and consecutive_fails >= abort_after:
                     final_status, final_msg = (
                         "error",
                         f"พลาดติดกัน {consecutive_fails} คน — หยุดงานเพื่อความปลอดภัย ตรวจหน้าจอ HosXP ก่อนรันใหม่",
@@ -395,16 +499,28 @@ class JobManager:
             safe_log("run", "fail", str(e))
         finally:
             # เขียนผลลง DB ให้เสร็จก่อนประกาศว่าไม่ running — และห้าม exception ตรงนี้ทำให้ manager ค้าง
-            summary = f"สำเร็จ {ok} / พลาด {fail} / ข้าม {skip} จาก {len(patients)} คน"
+            lines = summary_lines()
+            summary = lines[0]
+            if report["allergy"]:
+                # ใส่ชื่อลงข้อความสรุปของงานด้วย เผื่อดูจากหน้าประวัติที่เห็นแค่บรรทัดเดียว
+                names = "; ".join(report["allergy"][:5])
+                if len(report["allergy"]) > 5:
+                    names += f"; ...อีก {len(report['allergy']) - 5} คน"
+                summary += f" | ข้ามเพราะแพ้ยา: {names}"
             for fn in (
                 lambda: db.update_counts(run_id, ok, fail, skip),
                 lambda: db.finish_run(
                     run_id, final_status, (final_msg + " " if final_msg else "") + summary
                 ),
-                lambda: db.add_log(run_id, "", "", "", "run", "info", f"จบงาน ({final_status}) — {summary}"),
             ):
                 try:
                     fn()
+                except Exception:
+                    traceback.print_exc()
+            # เขียนสรุปเป็น log ทีละบรรทัด เพื่อให้อ่านย้อนหลังในหน้าประวัติได้ด้วย
+            for line in [f"จบงาน ({final_status})"] + lines:
+                try:
+                    db.add_log(run_id, "", "", "", "summary", "info", line)
                 except Exception:
                     traceback.print_exc()
             self._set(
@@ -413,6 +529,8 @@ class JobManager:
                 ok=ok,
                 fail=fail,
                 skip=skip,
+                allergy=len(report["allergy"]),
+                summary=lines,
                 current=None,
                 phase="finished",
             )

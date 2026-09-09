@@ -71,6 +71,8 @@
       <span id="curPatient" class="muted"></span>
     </div>
     <div class="logbox" id="liveLog" style="margin-top:10px"></div>
+    <div class="notice" id="runSummary"
+         style="display:none;margin-top:10px;white-space:pre-wrap;font-size:13px"></div>
   </div>
 </div>
 
@@ -442,6 +444,8 @@ function watchRun(runId) {
   watchRunId = runId; lastLogId = 0; stopRequested = false;
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   $("liveLog").innerHTML = "";
+  $("runSummary").style.display = "none";
+  $("runSummary").textContent = "";
   $("progWrap").style.display = "";
   $("btnRun").disabled = true;
   $("btnStop").disabled = false;
@@ -543,7 +547,8 @@ async function poll() {
     const total = st.total || 0, done = st.done || 0;
     $("progBar").style.width = total ? Math.round(100 * done / total) + "%" : "0%";
     $("progText").textContent =
-      `คืบหน้า ${done}/${total} — สำเร็จ ${st.ok || 0} · พลาด ${st.fail || 0} · ข้าม ${st.skip || 0}`;
+      `คืบหน้า ${done}/${total} — สำเร็จ ${st.ok || 0} · พลาด ${st.fail || 0} · ข้าม ${st.skip || 0}`
+      + (st.allergy ? ` (ในนี้เป็นคนที่มีประวัติแพ้ยา ${st.allergy} คน)` : "");
     $("curPatient").textContent = st.current ? `กำลังคีย์: AN ${st.current.an} ${st.current.ptname}` : "";
     if (running) {
       $("runPhase").textContent = (stopRequested || st.stop_requested)
@@ -576,6 +581,11 @@ async function poll() {
         const labels = { done: "จบงานเรียบร้อย ✅", cancelled: "หยุดโดยผู้ใช้ ■", error: "จบด้วยข้อผิดพลาด ⚠" };
         $("runPhase").textContent = (labels[st.run.status] || st.run.status)
           + (st.run.message ? " — " + st.run.message : "");
+      }
+      // สรุปหลังจบงาน: ใครถูกข้ามเพราะอะไรบ้าง (โดยเฉพาะกลุ่มแพ้ยาที่ต้องคีย์เอง)
+      if (Array.isArray(st.summary) && st.summary.length) {
+        $("runSummary").textContent = st.summary.join("\n");
+        $("runSummary").style.display = "";
       }
     }
   } catch (e) { /* โพลรอบถัดไป */ }

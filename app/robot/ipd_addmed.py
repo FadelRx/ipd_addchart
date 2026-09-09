@@ -72,6 +72,125 @@ def _texts_of(session: HosxpSession, container, limit: int = 200) -> str:
     return session.timed(work, STEP_TIMEOUT, "อ่านข้อความบนหน้าจอ") or ""
 
 
+def _clear_screen_once(session: HosxpSession) -> None:
+    """เคลียร์หน้าต่าง/กล่องที่ลอยทับอยู่ให้ได้มากที่สุด โดยไม่ตัดสินใจอะไรแทนคน
+
+    ใช้เฉพาะตอนกู้หน้าจอ จึงต้องไม่โยน exception ออกไป และต้อง "ไม่กดปุ่มที่แปลว่าตกลง/ทำเลย"
+    ยกเว้นกล่องที่มีกฎเจาะจงไว้แล้วว่าให้กดอะไร (popups.rules) ซึ่งเป็นการตัดสินใจที่คนตั้งไว้ล่วงหน้า
+    """
+    cfg = session.robot_cfg
+    rules = (cfg.get("popups", {}) or {}).get("rules", []) or []
+    allergy_btn = (session.allergy_cfg().get("button") or {}).get("title_re", "")
+    sweep_words = (cfg.get("popups", {}) or {}).get("sweep_close_buttons") or ["ปิด", "รับทราบ", "Close"]
+    sweep_re = r"^\s*(" + "|".join(re.escape(w) for w in sweep_words) + r")\s*$"
+
+    # 1. หน้าต่างที่รู้จักตามชื่อคลาส (Note / คำเตือนแพ้ยา / ยาตีกัน) — ปิดทิ้งอย่างเดียว
+    #    ไม่สนใจ action ของกฎ เพราะตอนนี้เรากำลัง "เก็บกวาด" ไม่ได้กำลังตัดสินใจเรื่องคนไข้
+    for rule in rules:
+        cls, cls_re = rule.get("class_name") or "", rule.get("class_name_re") or ""
+        if not cls and not cls_re:
+            continue
+        try:
+            handles = session.find_windows_by_class(cls, cls_re)
+        except Exception:
+            continue
+        for h in handles:
+            btn = (rule.get("button") or {}).get("title_re") or allergy_btn
+            session.close_quietly(h, btn)
+
+    # 2. หน้าต่างแจ้งเตือนอื่น ๆ ที่มีปุ่มปิดชัดเจน
+    try:
+        session.sweep_blocking_windows("กู้หน้าจอ")
+    except Exception:
+        pass
+
+    # 3. กล่องที่เด้งอยู่หน้าสุด — กดตามกฎที่ตั้งไว้ได้ (เช่น "Select new patient ?" ที่ต้องกด Yes)
+    #    กล่องที่ไม่ตรงกฎไหนเลย จะกดได้แค่ปุ่มปิด/รับทราบ หรือ ESC เท่านั้น ห้ามกดตกลง/Yes มั่ว
+    for _ in range(4):
+        try:
+            p = session.current_popup()
+        except Exception:
+            break
+        if p is None:
+            break
+        h, cls, title, _txt = p
+        try:
+            dlg = read_dialog(h)
+            text = dlg["all"] or title
+        except Exception:
+            dlg, text = None, title
+        rule = None
+        try:
+            rule, _why = session.match_popup_rule(text, dlg, "หลังกดเลือกใหม่")
+        except Exception:
+            rule = None
+        closed = False
+        if rule is not None and rule.get("action") in ("click", "skip_patient", "review_patient"):
+            try:
+                session.dismiss_dialog(h, rule, cls)
+                closed = True
+            except Exception:
+                closed = False
+        if not closed:
+            btn = allergy_btn if session.allergy_hit(text) else sweep_re
+            closed = session.close_quietly(h, btn)
+        if not closed:
+            break  # ปิดไม่ได้จริง ๆ — เลิกวน ปล่อยให้ผู้เรียกรายงานว่ากู้ไม่สำเร็จ
+        time.sleep(0.4)
+
+
+def recover_screen(session: HosxpSession, why: str = "") -> bool:
+    """พาหน้าจอกลับมาที่ "หน้าคีย์ HN" ให้ได้ — เรียกทุกครั้งที่คีย์คนหนึ่งไม่สำเร็จ
+
+    คืน True เมื่อกลับมาเห็นกรอบ 'เลือกคนไข้' จริง ๆ ซึ่งแปลว่า
+        - ไม่มีหน้าต่าง/กล่องอะไรค้างทับอยู่
+        - ไม่มีชาร์ตของคนก่อนหน้าเปิดค้าง (การกด 'เลือกใหม่' ทิ้งของที่ยังไม่บันทึกไปแล้ว)
+    ผู้เรียกจึงใช้ค่านี้ตัดสินได้ว่า "ลองคนเดิมใหม่ได้ไหม" — ถ้ากู้ไม่ได้ ห้ามลองใหม่ ให้ข้ามไปคนถัดไป
+
+    ห้ามโยน exception ออกไปเด็ดขาด เพราะผู้เรียกกำลังอยู่ในช่วงจัดการความผิดพลาดอยู่แล้ว
+    """
+    cfg = session.robot_cfg
+    ipd_spec = cfg.get("ipd_form", {})
+    select_spec = ipd_spec.get("select_group", {})
+    back_spec = ipd_spec.get("select_new_button") or {}
+    tries = max(1, int((cfg.get("recovery", {}) or {}).get("recover_tries", 3)))
+    t = session.t
+
+    if why:
+        session.log("recover", "retry", f"ติดขัด: {why} — กำลังพากลับไปหน้าคีย์ HN")
+
+    for attempt in range(1, tries + 1):
+        try:
+            _clear_screen_once(session)
+            ipd = session.ensure_ipd_form()
+            handle = int(ipd.handle)
+            if session.quick_has_control(handle, select_spec):
+                session.log("recover", "info", "กลับมาที่หน้าคีย์ HN แล้ว — ทำต่อได้")
+                return True
+
+            # ยังค้างอยู่ที่รายการยาของคนก่อนหน้า — กดปุ่ม 'เลือกใหม่' เพื่อทิ้งของค้างแล้วกลับมา
+            if back_spec.get("class_name") or back_spec.get("title_re"):
+                back = session.find_one(ipd, back_spec, "ปุ่มเลือกใหม่", timeout=10)
+                if back is not None:
+                    session.click_control(back, "ปุ่มเลือกใหม่ (กู้หน้าจอ)")
+                    time.sleep(t("after_select_new", 1.5))
+                    _clear_screen_once(session)
+                    if session.quick_has_control(handle, select_spec):
+                        session.log("recover", "info", "กดปุ่ม 'เลือกใหม่' แล้วกลับมาที่หน้าคีย์ HN ได้")
+                        return True
+        except Exception as e:
+            session.log("recover", "retry", f"กู้หน้าจอรอบที่ {attempt} ไม่สำเร็จ: {e}")
+        time.sleep(1.0)
+
+    session.log(
+        "recover",
+        "fail",
+        "กู้หน้าจอกลับมาที่หน้าคีย์ HN ไม่สำเร็จ — ข้ามไปคนถัดไปก่อน "
+        "(คนถัดไปจะพยายามกู้ใหม่อีกครั้ง)" + session.describe_blocking(),
+    )
+    return False
+
+
 def run_patient(session: HosxpSession, patient: dict, dry_run: bool, cancel_check) -> str:
     cfg = session.robot_cfg
     steps = cfg.get("steps", {})

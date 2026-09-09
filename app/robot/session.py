@@ -52,11 +52,14 @@ class PopupSkipPatient(RobotError):
 
     means_not_saved=True แปลว่า dialog นั้นยืนยันว่า "ไม่มีอะไรถูกบันทึก" (เช่น No Item)
     ใช้ตัดสินได้ว่าแม้จะเกิดหลังกดบันทึก ก็ไม่ต้องกลัวว่ายาออกไปแล้ว
+
+    reason = หมวดของการข้าม (เช่น "แพ้ยา") ใช้จัดกลุ่มตอนสรุปให้เภสัชกรดูหลังจบงาน
     """
 
-    def __init__(self, message: str, means_not_saved: bool = False):
+    def __init__(self, message: str, means_not_saved: bool = False, reason: str = ""):
         super().__init__(message)
         self.means_not_saved = means_not_saved
+        self.reason = reason or "อื่น ๆ"
 
 
 class PopupReviewPatient(RobotError):
@@ -69,6 +72,10 @@ class PopupReviewPatient(RobotError):
     เหตุผลที่ต้องมี: ถ้าเจอคำเตือนแบบนี้แล้วหยุดทั้งงาน คนไข้ที่เหลืออีกหลายร้อยคนจะไม่ได้คีย์เลย
     ทั้งที่คนที่ต้องให้เภสัชกรดูมีแค่รายเดียว
     """
+
+    def __init__(self, message: str, reason: str = ""):
+        super().__init__(message)
+        self.reason = reason or "ต้องตรวจเอง"
 
 
 _orphans_lock = threading.Lock()
@@ -700,6 +707,92 @@ class HosxpSession:
         words = self.robot_cfg.get("error_popup_keywords", [])
         return any(w and re.search(re.escape(w), text or "", re.IGNORECASE) for w in words)
 
+    def text_hits(self, text: str, pattern: str, except_pattern: str = "") -> bool:
+        """ข้อความเข้าข่าย pattern ไหม — โดยตัดข้อความที่ except_pattern จับได้ทิ้งก่อน
+
+        ที่ต้องตัดทิ้งก่อนแทนที่จะ "ถ้าเจอ except แล้วไม่นับ" เพราะ Note ของคนไข้
+        มักมีทั้งสองอย่างในใบเดียวกัน เช่น "ปฏิเสธการแพ้อาหาร แพ้ยา penicillin"
+        ถ้าใช้แบบหลังจะพลาดคนที่แพ้ยาจริง ๆ ไป
+        """
+        if not text or not pattern:
+            return False
+        cleaned = text
+        if except_pattern:
+            try:
+                cleaned = re.sub(except_pattern, " ", cleaned, flags=re.IGNORECASE)
+            except re.error:
+                pass
+        try:
+            return re.search(pattern, cleaned, re.IGNORECASE) is not None
+        except re.error:
+            return False
+
+    def allergy_cfg(self) -> dict:
+        return (self.robot_cfg.get("popups", {}) or {}).get("allergy", {}) or {}
+
+    def allergy_hit(self, text: str) -> bool:
+        """กล่อง/หน้าต่างนี้เป็นเรื่อง "แพ้ยา" หรือไม่
+
+        นโยบายที่เภสัชกรตั้งไว้: คนไข้ที่มีคำเตือนเรื่องแพ้ยา ห้ามโรบอทเพิ่มยาให้
+        ให้ข้ามไปเลยแล้วสรุปรายชื่อตอนจบงาน (ของเดิมคือหยุดทั้งงานรอคนมาอ่าน)
+        """
+        cfg = self.allergy_cfg()
+        if not cfg.get("enabled", True):
+            return False
+        return self.text_hits(text, cfg.get("match") or "", cfg.get("except_re") or "")
+
+    def close_quietly(self, handle: int, buttons_re: str = "") -> bool:
+        """ปิดหน้าต่างโดยไม่ตัดสินใจอะไรแทนคน — ใช้ตอนกู้หน้าจอและตอนข้ามคนไข้
+
+        ต่างจาก dismiss_dialog() ตรงที่ "ห้ามโยน exception" เพราะผู้เรียกกำลังจัดการ
+        ความผิดพลาดอยู่แล้ว ถ้าปิดไม่ได้ก็แค่คืน False แล้วให้ผู้เรียกไปต่อ
+        ลำดับ: กดปุ่มที่ระบุ -> กด ESC (= ยกเลิก ปลอดภัยกว่า Enter ที่แปลว่า "ตกลง")
+        """
+        if not window_alive(handle):
+            return True
+        if buttons_re:
+            try:
+                if self.click_dialog_button(handle, {"title_re": buttons_re}, "ปิดหน้าต่าง"):
+                    return True
+            except Exception:
+                pass
+        try:
+            if self.press_on_popup(handle, "{ESC}"):
+                return True
+        except Exception:
+            pass
+        return not window_alive(handle)
+
+    def try_recover_from_timeout(self, wait_seconds: float = 120.0, poll: float = 2.0) -> bool:
+        """รอให้คำสั่งที่ค้างตายให้หมดก่อน แล้วปลดธง poisoned เพื่อทำคนถัดไปต่อ
+
+        เดิม timeout หนึ่งครั้ง = หยุดทั้งงานถาวรจนกว่าจะปิดโปรแกรม เพราะเธรดที่ค้าง
+        อาจไปคลิก/พิมพ์ใส่ HosXP ทีหลัง ถ้าตอนนั้นกำลังคีย์คนอื่นอยู่ = คีย์ผิดคน
+        ตอนนี้ไม่หยุดงานแล้ว แต่ "ความเสี่ยงคีย์ผิดคน" ยังจริงอยู่ จึงเลี่ยงด้วยการรอ:
+        ทำคนถัดไปต่อได้ก็ต่อเมื่อเธรดค้างตายหมดจริง ๆ เท่านั้น ห้ามปลดธงทั้งที่ยังมีตัวค้าง
+        """
+        if not self.poisoned:
+            return True
+        deadline = time.time() + max(0.0, float(wait_seconds))
+        first = True
+        while True:
+            alive = orphan_threads_alive()
+            if alive == 0:
+                self.poisoned = False
+                self.log("recover", "info", "คำสั่งที่ค้างอยู่จบหมดแล้ว — ใช้เซสชันเดิมทำคนถัดไปต่อได้")
+                return True
+            if first:
+                self.log(
+                    "recover",
+                    "retry",
+                    f"ยังมีคำสั่งค้างอยู่ {alive} รายการที่อาจไปถึง HosXP ทีหลัง "
+                    f"— รอให้จบก่อน (ไม่เกิน {int(wait_seconds)} วินาที) จะได้ไม่คีย์ผิดคน",
+                )
+                first = False
+            if time.time() >= deadline:
+                return False
+            time.sleep(poll)
+
     def popup_allowed(self, text: str) -> bool:
         """dialog นี้อยู่ในรายการที่อนุญาตให้โรบอทกดแทนคนหรือไม่ (ต้องตั้งเองหลังเห็นของจริง)"""
         for pattern in self.robot_cfg.get("popups", {}).get("allow", []) or []:
@@ -1199,19 +1292,51 @@ class HosxpSession:
             for h in self.find_windows_by_class(cls, cls_re):
                 label = rule.get("label") or cls or cls_re
                 action = rule.get("action", "halt")
+                reason = rule.get("skip_reason") or label
                 if action == "halt":
                     raise PopupNeedsHuman(f"พบหน้าต่าง '{label}' ที่ตั้งไว้ว่าต้องให้คนจัดการ")
+
+                # หน้าต่างที่ปกติแค่ปิดแล้วคีย์ต่อ (เช่น Note ของคนไข้) แต่ถ้าเนื้อในเป็นเรื่องแพ้ยา
+                # ต้องเปลี่ยนเป็น "ข้ามคนนี้ ไม่เพิ่มยาให้" ตามนโยบายที่เภสัชกรตั้งไว้
+                # อ่านข้อความเพื่อ "ตัดสินใจ" เท่านั้น ห้ามเขียนเนื้อหาลง log เด็ดขาด (ข้อมูลคนไข้)
+                if action == "click":
+                    skip_re = rule.get("skip_if_text_re") or ""
+                    inner = ""
+                    if skip_re or self.allergy_cfg().get("enabled", True):
+                        try:
+                            inner = window_texts(h, budget_seconds=3.0)
+                        except Exception:
+                            inner = ""
+                    if inner and (
+                        (skip_re and self.text_hits(inner, skip_re, rule.get("skip_except_re") or ""))
+                        or self.allergy_hit(inner)
+                    ):
+                        action = "skip_patient"
+                        reason = rule.get("skip_reason") or self.allergy_cfg().get("reason") or "แพ้ยา"
+                        self.log(step, "skip", f"เนื้อหาในหน้าต่าง '{label}' เข้าข่าย{reason} — จะปิดแล้วข้ามคนไข้รายนี้")
+
                 # ไม่ log เนื้อหาใน Note ลงไฟล์ (เป็นข้อมูลทางคลินิกของคนไข้) บอกแค่ว่าเจอและปิดให้แล้ว
                 self.log(step, "info", f"พบหน้าต่าง '{label}' ลอยทับอยู่ — ปิดก่อนทำงานต่อ")
-                self.dismiss_dialog(h, rule, cls or cls_re)
+                try:
+                    self.dismiss_dialog(h, rule, cls or cls_re)
+                except PopupNeedsHuman:
+                    # ปิดด้วยปุ่มตามกฎไม่ได้ — ยังไม่ยอมแพ้ ลองปุ่มปิดกลาง ๆ กับ ESC ก่อน
+                    # (ปล่อยหน้าต่างค้างไว้ = คนไข้ที่เหลือทั้งรอบพังต่อกันเป็นทอด ๆ)
+                    if not self.close_quietly(h, (self.allergy_cfg().get("button") or {}).get("title_re", "")):
+                        raise
                 handled += 1
                 if action == "skip_patient":
-                    raise PopupSkipPatient(f"ข้ามคนไข้รายนี้เพราะ '{label}'")
+                    raise PopupSkipPatient(
+                        f"ข้ามคนไข้รายนี้เพราะ '{label}' — ปิดหน้าต่างให้แล้ว ไม่ได้เพิ่มยาให้",
+                        means_not_saved=bool(rule.get("means_not_saved")),
+                        reason=reason,
+                    )
                 if action == "review_patient":
                     raise PopupReviewPatient(
                         f"พบ '{label}' ของคนไข้รายนี้ — ปิดหน้าต่างให้แล้วและทำเครื่องหมายไว้ว่า "
                         "'ต้องตรวจเอง' เพื่อให้เภสัชกรเข้าไปอ่านและตัดสินใจใน HosXP "
-                        "(ไม่คีย์ซ้ำให้อัตโนมัติ) แล้วทำคนถัดไปต่อ"
+                        "(ไม่คีย์ซ้ำให้อัตโนมัติ) แล้วทำคนถัดไปต่อ",
+                        reason=reason,
                     )
         return handled
 
@@ -1278,15 +1403,43 @@ class HosxpSession:
                         f"ข้ามคนไข้รายนี้เพราะ '{label}' — ปิด dialog ให้แล้ว "
                         "รอบถัดไปจะกลับมาทำให้เองถ้าสถานการณ์คลี่คลาย",
                         means_not_saved=bool(rule.get("means_not_saved")),
+                        reason=rule.get("skip_reason") or label,
                     )
                 if action == "review_patient":
                     raise PopupReviewPatient(
                         f"พบ '{label}' ของคนไข้รายนี้ — ปิด dialog ให้แล้วและทำเครื่องหมายไว้ว่า "
                         "'ต้องตรวจเอง' เพื่อให้เภสัชกรเข้าไปอ่านและตัดสินใจใน HosXP "
-                        "(ไม่คีย์ซ้ำให้อัตโนมัติ) แล้วทำคนถัดไปต่อ"
+                        "(ไม่คีย์ซ้ำให้อัตโนมัติ) แล้วทำคนถัดไปต่อ",
+                        reason=rule.get("skip_reason") or label,
                     )
                 idle = 0
                 continue
+
+            # กล่องเรื่องแพ้ยาที่ยังไม่มีกฎเจาะจง — ต้องตรวจก่อน error_popup_keywords
+            # (คำว่า "แพ้ยา" อยู่ในรายการคำเตือนด้วย ถ้าไม่ดักตรงนี้จะไปเข้าทางหยุดงานแทน)
+            # นโยบาย: ปิดกล่องให้ แล้วข้ามคนไข้รายนี้ ไม่เพิ่มยาให้ แล้วสรุปรายชื่อตอนจบงาน
+            if self.allergy_hit(text):
+                acfg = self.allergy_cfg()
+                label = acfg.get("label") or "คำเตือนเรื่องแพ้ยา"
+                proof = self.keep_evidence(h, f"กล่อง{label} ที่ทำให้ข้ามคนไข้", kind="struct")
+                closed = self.close_quietly(h, (acfg.get("button") or {}).get("title_re", ""))
+                # ไม่เขียนข้อความในกล่องลง log (เป็นข้อมูลทางคลินิก) บอกแค่คลาสกับผลการปิด
+                self.log(
+                    step,
+                    "skip",
+                    f"เจอกล่องเกี่ยวกับ{label} [{cls}] — ข้ามคนไข้รายนี้ ไม่เพิ่มยาให้ "
+                    + ("" if closed else "(ปิดกล่องไม่สำเร็จ จะกู้หน้าจอต่อ) ")
+                    + proof,
+                )
+                if acfg.get("review_instead_of_skip"):
+                    raise PopupReviewPatient(
+                        f"พบ{label} ของคนไข้รายนี้ — ไม่เพิ่มยาให้ และทำเครื่องหมายว่า 'ต้องตรวจเอง'",
+                        reason=acfg.get("reason") or "แพ้ยา",
+                    )
+                raise PopupSkipPatient(
+                    f"ข้ามคนไข้รายนี้เพราะพบ{label} — ไม่ได้เพิ่มยาให้ ต้องให้เภสัชกรตรวจและคีย์เอง",
+                    reason=acfg.get("reason") or "แพ้ยา",
+                )
 
             if self.looks_like_error(text):
                 raise PopupNeedsHuman(
