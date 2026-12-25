@@ -10,10 +10,16 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, db
 from .excel_io import parse_patients
-from .hosxp_db import attach_drug_counts, fetch_admitted
+from .hosxp_db import attach_drug_counts, fetch_admitted, test_connection
 from .patients import is_done, needs_review, norm_id
 from .runner import manager
-from .winutil import ELEVATION_HELP, is_elevated
+from .winutil import (
+    ELEVATION_HELP,
+    autostart_status,
+    check_hosxp_windows,
+    is_elevated,
+    set_autostart,
+)
 
 # ไฟล์หน้าเว็บถูกฝังมาในตัว exe จึงต้องอ่านจาก RESOURCE_DIR ไม่ใช่ที่อยู่ของโค้ด
 STATIC_DIR = config.RESOURCE_DIR / "app" / "static" if config.FROZEN else Path(__file__).resolve().parent / "static"
@@ -297,3 +303,55 @@ def api_save_settings(payload: dict = Body(...)):
     except OSError as e:
         raise HTTPException(500, f"เขียนไฟล์ settings.json ไม่ได้: {e}")
     return {"ok": True}
+
+
+@app.post("/api/settings/test_db")
+def api_test_db(payload: dict = Body(...)):
+    """ทดสอบการเชื่อมต่อฐานข้อมูล HOSxP จากค่าที่กรอกในหน้า Settings"""
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "ข้อมูลไม่ถูกต้อง")
+    old = config.load_settings()
+    merged = config.restore_secrets({"hosxp_db": payload}, old)
+    db_cfg = dict(old.get("hosxp_db", {}))
+    db_cfg.update(merged.get("hosxp_db", {}))
+    if not db_cfg.get("host"):
+        raise HTTPException(400, "กรุณาระบุ Host / IP ของฐานข้อมูล HOSxP")
+    if not db_cfg.get("user"):
+        raise HTTPException(400, "กรุณาระบุชื่อผู้ใช้ (User) ฐานข้อมูล HOSxP")
+    try:
+        res = test_connection(db_cfg)
+    except Exception as e:
+        raise HTTPException(502, f"เชื่อมต่อฐานข้อมูลไม่สำเร็จ: {e}")
+    return res
+
+
+@app.get("/api/preflight")
+def api_preflight():
+    """ตรวจความพร้อมก่อนเริ่มงาน (สิทธิ์แอดมิน, ตั้งค่า DB, หน้าต่าง HosXP, โหมดสั่งงาน)"""
+    cfg = config.load_settings()
+    db_cfg = cfg.get("hosxp_db", {})
+    robot_cfg = cfg.get("robot", {})
+    wins = check_hosxp_windows(robot_cfg)
+    return {
+        "elevated": is_elevated(),
+        "db_configured": bool(db_cfg.get("host") and db_cfg.get("user")),
+        "hosxp_main": wins["hosxp_main"],
+        "ipd_form": wins["ipd_form"],
+        "input_mode": robot_cfg.get("input_mode", "input"),
+        "autostart": autostart_status(),
+    }
+
+
+@app.get("/api/autostart")
+def api_get_autostart():
+    return {"enabled": autostart_status(), "elevated": is_elevated()}
+
+
+@app.post("/api/autostart")
+def api_set_autostart(payload: dict = Body(...)):
+    enable = bool(payload.get("enable", True))
+    port = int(config.load_settings().get("server", {}).get("port", 8770))
+    try:
+        return set_autostart(enable, port=port)
+    except Exception as e:
+        raise HTTPException(400, str(e))

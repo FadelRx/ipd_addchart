@@ -396,7 +396,7 @@ class HosxpSession:
         main_spec = self.robot_cfg.get("main_window", {})
         login_spec = self.robot_cfg.get("login_form", {})
         timeout = self.t("find_window_timeout", 15)
-        exe = self.app_cfg.get("exe_path", "")
+        exe = os.path.expandvars(self.app_cfg.get("exe_path", ""))
 
         # เช็คสิทธิ์ก่อนทุกอย่าง — ถ้าสิทธิ์ไม่พอ การกดคีย์/คลิกจะถูก Windows บล็อกแบบเงียบ ๆ
         if not is_elevated():

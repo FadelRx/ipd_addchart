@@ -29,9 +29,9 @@ if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Securit
 }
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$exe  = Join-Path $root "IPDaddChart.exe"
 $pyw  = Join-Path $root "venv\Scripts\pythonw.exe"
 $py   = Join-Path $root "venv\Scripts\python.exe"
-if (-not (Test-Path $pyw)) { if (Test-Path $py) { $pyw = $py } else { Fail "ไม่พบ venv — ดับเบิลคลิก setup.bat ก่อนหนึ่งครั้ง" } }
 
 # อ่านพอร์ตจากไฟล์ตั้งค่า เผื่อเครื่องนี้เปลี่ยนพอร์ตไว้
 $port = 8770
@@ -45,8 +45,17 @@ foreach ($f in @("config\settings.json", "config\default_settings.json")) {
     }
 }
 
-$action  = New-ScheduledTaskAction -Execute $pyw `
-    -Argument "-m uvicorn app.main:app --host 127.0.0.1 --port $port" -WorkingDirectory $root
+if (Test-Path $exe) {
+    $action = New-ScheduledTaskAction -Execute $exe -Argument "--background" -WorkingDirectory $root
+} elseif (Test-Path $pyw) {
+    $action = New-ScheduledTaskAction -Execute $pyw `
+        -Argument "-m uvicorn app.main:app --host 127.0.0.1 --port $port" -WorkingDirectory $root
+} elseif (Test-Path $py) {
+    $action = New-ScheduledTaskAction -Execute $py `
+        -Argument "-m uvicorn app.main:app --host 127.0.0.1 --port $port" -WorkingDirectory $root
+} else {
+    Fail "ไม่พบ IPDaddChart.exe หรือ venv — วางไฟล์นี้ไว้ในโฟลเดอร์เดียวกับ IPDaddChart.exe (หรือรัน setup.bat ก่อน)"
+}
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $id.Name
 $princ   = New-ScheduledTaskPrincipal -UserId $id.Name -LogonType InteractiveToken -RunLevel Highest
 $set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `

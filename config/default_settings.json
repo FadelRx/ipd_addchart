@@ -18,7 +18,7 @@
     }
   },
   "hosxp_app": {
-    "exe_path": "C:\\Users\\ASUS01\\AppData\\Roaming\\BMS\\HOSxPv3\\hosmy.exe",
+    "exe_path": "%APPDATA%\\BMS\\HOSxPv3\\hosmy.exe",
     "username": "",
     "password": "",
     "auto_login": true

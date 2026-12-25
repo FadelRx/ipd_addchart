@@ -79,6 +79,8 @@ def main() -> int:
         "--hidden-import", "pymysql",
         "--hidden-import", "openpyxl",
         "--hidden-import", "win32clipboard",
+        "--hidden-import", "win32con",
+        "--hidden-import", "win32gui",
         "--hidden-import", "win32timezone",
         "--collect-submodules", "comtypes",
         "--collect-submodules", "pywinauto",

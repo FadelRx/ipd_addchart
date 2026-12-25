@@ -1,13 +1,16 @@
 """จุดเริ่มโปรแกรมสำหรับไฟล์ .exe ไฟล์เดียว
 
 โหมดการทำงาน:
-    IPDaddChart.exe                 -> เปิดเซิร์ฟเวอร์ + เปิดเบราว์เซอร์ให้
+    IPDaddChart.exe                 -> เปิดเซิร์ฟเวอร์ + ไอคอน Tray + เปิดเบราว์เซอร์ให้
+                                       (ถ้าเปิดอยู่แล้ว จะเปิดหน้าเว็บเดิมให้เลยโดยไม่พัง)
+    IPDaddChart.exe --background    -> เปิดเซิร์ฟเวอร์ + ไอคอน Tray โดยไม่เด้งเบราว์เซอร์ (ใช้กับ Autostart)
     IPDaddChart.exe --overlay <url> -> ทำตัวเป็นแถบความคืบหน้าลอยเหนือ HosXP
                                        (ตัวโปรแกรมเรียกตัวเองด้วยโหมดนี้ ไม่ต้องมี python.exe แยก)
 
 หมายเหตุ: ไฟล์นี้ถูกแพ็กแบบ --noconsole จึงไม่มีหน้าต่างดำให้เห็น error
 ทุกความผิดพลาดตอนเริ่มโปรแกรมจึงต้องเด้งเป็นกล่องข้อความ + เขียนลงไฟล์ ไม่งั้นผู้ใช้จะงงว่าทำไมไม่ขึ้นอะไรเลย
 """
+import socket
 import sys
 import threading
 import time
@@ -20,9 +23,6 @@ def _ensure_std_streams() -> None:
     ไลบรารีจำนวนมากถือว่าสองตัวนี้ต้องมีเสมอ — uvicorn เรียก sys.stdout.isatty()
     ตอนตั้งค่า log จึงพังทันทีที่เปิดโปรแกรม (เจอจริงตอนดับเบิลคลิกไฟล์ exe ครั้งแรก)
     ต้องเปลี่ยนเป็นไฟล์จริงก่อนแตะอะไรทั้งสิ้น
-
-    หมายเหตุ: ตอนสั่งรันจากหน้าต่างคำสั่ง โปรเซสจะได้ stdout ติดมาด้วย บั๊กนี้จึงไม่โผล่
-    ต้องทดสอบด้วยการเปิดแบบไม่มีคอนโซลเท่านั้นถึงจะเจอ
     """
     if sys.stdout is not None and sys.stderr is not None:
         return
@@ -66,7 +66,15 @@ def _write_startup_log(text: str) -> str:
         return "(เขียนไฟล์ log ไม่ได้)"
 
 
-def _open_browser_later(url: str, delay: float = 2.5) -> None:
+def _is_port_open(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def _open_browser_later(url: str, delay: float = 2.0) -> None:
     def go():
         time.sleep(delay)
         try:
@@ -89,8 +97,10 @@ def main() -> int:
 
         return overlay_main(argv[1] if len(argv) > 1 else "http://127.0.0.1:8770/api/status")
 
+    background = "--background" in argv
+
     # --- โหมดปกติ: เปิดเซิร์ฟเวอร์ ---
-    from app.config import BASE_DIR, CONFIG_DIR, DATA_DIR, load_settings
+    from app.config import CONFIG_DIR, DATA_DIR, load_settings
 
     # สร้างโฟลเดอร์ที่ต้องเขียนไว้ข้าง .exe ตั้งแต่รอบแรก
     for d in (DATA_DIR, CONFIG_DIR):
@@ -100,17 +110,24 @@ def main() -> int:
     port = int(settings.get("server", {}).get("port", 8770))
     url = f"http://127.0.0.1:{port}"
 
-    return _serve(url, port)
+    # ถ้าโปรแกรมเปิดอยู่เบื้องหลังแล้ว (เช่น จาก Autostart หรือเผลอกดซ้ำ) -> เปิดหน้าเว็บเดิมให้เลย
+    if _is_port_open(port):
+        if not background:
+            try:
+                import webbrowser
+
+                webbrowser.open(url)
+            except Exception:
+                pass
+        return 0
+
+    return _serve(url, port, background=background)
 
 
-def _serve(url: str, port: int) -> int:
+def _serve(url: str, port: int, background: bool = False) -> int:
     from app.winutil import ELEVATION_HELP, is_elevated
 
-    if not is_elevated():
-        # เตือนแบบ "ไม่บล็อก" เท่านั้น — กล่องข้อความของ Windows เป็น modal
-        # ถ้าเรียกตรง ๆ ตรงนี้ โปรแกรมจะค้างรอคนกด OK ก่อนเปิดเซิร์ฟเวอร์
-        # และเพราะแพ็กแบบไม่มีหน้าต่างคอนโซล ผู้ใช้จะเห็นแค่ "เปิดแล้วไม่ขึ้นอะไรเลย"
-        # (เจอจริงตอนทดสอบไฟล์ exe ครั้งแรก) หน้าเว็บมีแถบแดงเตือนอยู่แล้วด้วย
+    if not is_elevated() and not background:
         threading.Thread(
             target=_message_box, args=("IPDaddChart — สิทธิ์ไม่พอ", ELEVATION_HELP), daemon=True
         ).start()
@@ -118,9 +135,18 @@ def _serve(url: str, port: int) -> int:
     import uvicorn
 
     from app.main import app
+    from app.tray import start_tray
 
-    _open_browser_later(url)
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(cfg)
+
+    def _request_exit():
+        server.should_exit = True
+
+    start_tray(url, on_exit=_request_exit)
+    if not background:
+        _open_browser_later(url)
+    server.run()
     return 0
 
 

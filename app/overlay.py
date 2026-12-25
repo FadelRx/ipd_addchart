@@ -83,12 +83,44 @@ def main(status_url: str) -> int:
     root.overrideredirect(True)          # ไม่มีกรอบ ไม่ขึ้นใน taskbar
     root.attributes("-topmost", True)    # ลอยเหนือ HosXP เสมอ
     root.configure(bg="#0f172a")
-    w, h = 430, 132
+    w, h = 450, 138
     root.geometry(f"{w}x{h}+{root.winfo_screenwidth() - w - 24}+24")   # มุมขวาบน
 
-    head = tk.Label(root, text="IPDaddChart", bg="#0f172a", fg="#93c5fd",
+    # แถวบน: ชื่อสถานะ + ปุ่มหยุดฉุกเฉิน (กดได้โดยไม่แย่งโฟกัสจาก HosXP)
+    top_bar = tk.Frame(root, bg="#0f172a")
+    top_bar.pack(fill="x", padx=12, pady=(8, 0))
+    head = tk.Label(top_bar, text="IPDaddChart", bg="#0f172a", fg="#93c5fd",
                     font=("Segoe UI", 11, "bold"), anchor="w")
-    head.pack(fill="x", padx=12, pady=(9, 0))
+    head.pack(side="left", fill="x", expand=True)
+
+    stop_url = status_url.rsplit("/api/", 1)[0] + "/api/stop"
+    stop_sent = [False]
+
+    def _on_stop():
+        if stop_sent[0]:
+            return
+        stop_sent[0] = True
+        stop_btn.configure(text="กำลังหยุด...", bg="#991b1b", state="disabled")
+
+        def _post():
+            try:
+                req = urllib.request.Request(stop_url, data=b"{}", method="POST",
+                                             headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=3):
+                    pass
+            except Exception:
+                pass
+
+        import threading
+        threading.Thread(target=_post, daemon=True).start()
+
+    stop_btn = tk.Button(
+        top_bar, text="■ หยุด", command=_on_stop,
+        bg="#dc2626", fg="#ffffff", activebackground="#b91c1c", activeforeground="#ffffff",
+        font=("Segoe UI", 9, "bold"), bd=0, padx=10, pady=2, cursor="hand2", takefocus=0,
+    )
+    stop_btn.pack(side="right")
+
     big = tk.Label(root, text="—", bg="#0f172a", fg="#e2e8f0",
                    font=("Segoe UI", 20, "bold"), anchor="w")
     big.pack(fill="x", padx=12)
@@ -102,7 +134,7 @@ def main(status_url: str) -> int:
 
     # ลากย้ายตำแหน่งได้ เผื่อไปบังอะไรบนจอ
     drag = {"x": 0, "y": 0}
-    for wdg in (root, head, big, sub):
+    for wdg in (root, top_bar, head, big, sub):
         wdg.bind("<Button-1>", lambda e: drag.update(
             x=e.x_root - root.winfo_x(), y=e.y_root - root.winfo_y()))
         wdg.bind("<B1-Motion>", lambda e: root.geometry(
@@ -122,7 +154,16 @@ def main(status_url: str) -> int:
         running = bool(st.get("running"))
         if running:
             idle_since[0] = None
+            if not stop_sent[0] and not st.get("stop_requested"):
+                stop_btn.configure(text="■ หยุด", bg="#dc2626", state="normal")
+            elif st.get("stop_requested"):
+                stop_btn.configure(text="กำลังหยุด...", bg="#991b1b", state="disabled")
+            if not stop_btn.winfo_ismapped():
+                stop_btn.pack(side="right")
         else:
+            stop_sent[0] = False
+            if stop_btn.winfo_ismapped():
+                stop_btn.pack_forget()
             if idle_since[0] is None:
                 idle_since[0] = time.time()
             elif time.time() - idle_since[0] > IDLE_EXIT_SECONDS:

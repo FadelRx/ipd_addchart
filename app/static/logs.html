@@ -7,42 +7,69 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <h1>📜 ประวัติการรัน</h1>
-  <nav><a href="/">หน้าหลัก</a><a href="/settings">ตั้งค่า</a></nav>
-</header>
-<main>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a href="/" class="brand">
+      <div class="brand-icon">💊</div>
+      <div>
+        <div class="brand-name">IPDaddChart</div>
+        <div class="brand-sub">ระบบคีย์ยา Continue IPD</div>
+      </div>
+    </a>
+    <div>
+      <p class="side-group-label">เมนูหลัก</p>
+      <nav class="side-nav">
+        <a href="/" class="side-link">🏥 คีย์ยา Continue</a>
+        <a href="/logs" class="side-link active">📜 ประวัติการรัน</a>
+        <a href="/settings" class="side-link">⚙ ตั้งค่าและเชื่อมต่อ</a>
+      </nav>
+    </div>
+    <div class="side-footer">
+      <div>บันทึกประวัติทุกการรันลง SQLite</div>
+      <div>คลิกที่แถวเพื่อดู log ละเอียด</div>
+    </div>
+  </aside>
 
-<div class="card">
-  <h2>รอบการรันทั้งหมด</h2>
-  <div class="tablewrap">
-    <table id="runsTable">
-      <thead><tr>
-        <th>#</th><th>เริ่ม</th><th>จบ</th><th>โหมด</th><th>แหล่งข้อมูล</th>
-        <th>ผู้รัน</th><th>เครื่อง</th><th>สำเร็จ</th><th>พลาด</th><th>ข้าม</th><th>ทั้งหมด</th><th>สถานะ</th>
-      </tr></thead>
-      <tbody></tbody>
-    </table>
-  </div>
-  <div class="error" id="loadErr"></div>
-  <div class="muted" style="margin-top:8px">คลิกที่แถวเพื่อดู log ทั้งหมดของรอบนั้น</div>
+  <main class="content">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">ประวัติการรันย้อนหลัง</h1>
+        <p class="page-sub">ตรวจสอบผลคีย์ยาทุกรอบ พร้อมรายชื่อคนไข้ที่ข้ามหรือแพ้ยา</p>
+      </div>
+      <button class="secondary" id="btnReloadRuns">🔄 รีเฟรชประวัติ</button>
+    </div>
+
+    <div class="card">
+      <h2>รอบการรันล่าสุด</h2>
+      <div class="tablewrap">
+        <table id="runsTable">
+          <thead><tr>
+            <th>#</th><th>เริ่ม</th><th>จบ</th><th>โหมด</th><th>แหล่งข้อมูล</th>
+            <th>ผู้รัน</th><th>เครื่อง</th><th>สำเร็จ</th><th>พลาด</th><th>ข้าม</th><th>ทั้งหมด</th><th>สถานะ</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="error" id="loadErr" style="margin-top:8px"></div>
+      <div class="muted" style="margin-top:10px">💡 คลิกที่แถวใดก็ได้เพื่อดู log ทุกบรรทัดของรอบนั้น</div>
+    </div>
+
+    <div class="card" id="detailCard" style="display:none">
+      <h2 id="detailTitle">รายละเอียด</h2>
+      <div class="logbox" id="detailLog"></div>
+    </div>
+  </main>
 </div>
 
-<div class="card" id="detailCard" style="display:none">
-  <h2 id="detailTitle">รายละเอียด</h2>
-  <div class="logbox" id="detailLog"></div>
-</div>
-
-</main>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 const statusBadge = (s) => ({
-  done: '<span class="badge done">เสร็จ</span>',
-  running: '<span class="badge wait">กำลังรัน</span>',
-  cancelled: '<span class="badge skip">หยุดกลางคัน</span>',
-  error: '<span class="badge fail">ผิดพลาด</span>',
+  done: '<span class="badge done">✔ เสร็จ</span>',
+  running: '<span class="badge wait">⚡ กำลังรัน</span>',
+  cancelled: '<span class="badge skip">■ หยุดกลางคัน</span>',
+  error: '<span class="badge fail">⚠ ผิดพลาด</span>',
 }[s] || esc(s));
 
 async function loadRuns() {
@@ -53,20 +80,26 @@ async function loadRuns() {
     if (!res.ok) throw new Error(res.status + " " + res.statusText);
     j = await res.json();
   } catch (e) {
-    $("loadErr").textContent = "โหลดประวัติการรันไม่สำเร็จ: " + e.message + " — ลองรีเฟรชหน้านี้";
+    $("loadErr").textContent = "โหลดประวัติการรันไม่สำเร็จ: " + e.message;
     return;
   }
   const tb = $("runsTable").querySelector("tbody");
   tb.innerHTML = "";
+  if (!j.runs.length) {
+    tb.innerHTML = '<tr><td colspan="12" class="muted" style="text-align:center;padding:24px">ยังไม่มีประวัติการรัน</td></tr>';
+    return;
+  }
   for (const r of j.runs) {
     const tr = document.createElement("tr");
     tr.style.cursor = "pointer";
     tr.innerHTML =
-      `<td>${r.id}</td><td>${esc(r.started_at)}</td><td>${esc(r.finished_at || "")}</td>` +
-      `<td>${r.dry_run ? "ทดสอบ" : "จริง"}</td><td>${esc(r.source || "")}</td>` +
-      `<td>${esc(r.operator || "")}</td><td>${esc(r.host || "")}</td>` +
-      `<td>${r.ok_count}</td><td>${r.fail_count}</td><td>${r.skip_count}</td><td>${r.total}</td>` +
-      `<td>${statusBadge(r.status)}</td>`;
+      `<td><b>#${r.id}</b></td><td>${esc(r.started_at)}</td><td>${esc(r.finished_at || "")}</td>` +
+      `<td>${r.dry_run ? '<span class="badge wait">ทดสอบ</span>' : '<span class="badge done">จริง</span>'}</td>` +
+      `<td>${esc(r.source || "")}</td><td>${esc(r.operator || "")}</td><td>${esc(r.host || "")}</td>` +
+      `<td style="color:var(--green-ink);font-weight:700">${r.ok_count}</td>` +
+      `<td style="color:var(--coral-ink);font-weight:700">${r.fail_count}</td>` +
+      `<td style="color:var(--gold-ink);font-weight:700">${r.skip_count}</td>` +
+      `<td><b>${r.total}</b></td><td>${statusBadge(r.status)}</td>`;
     tr.addEventListener("click", () => showDetail(r));
     tb.appendChild(tr);
   }
@@ -78,7 +111,6 @@ async function showDetail(run) {
   const box = $("detailLog");
   box.innerHTML = "";
   $("detailCard").scrollIntoView({ behavior: "smooth" });
-  // ดึงเป็นหน้า ๆ จนหมด — API จำกัดครั้งละ 500 บรรทัด ถ้าดึงรอบเดียวจะเห็น log ไม่ครบ
   let after = 0;
   try {
     while (true) {
@@ -103,6 +135,7 @@ async function showDetail(run) {
   }
 }
 
+$("btnReloadRuns").addEventListener("click", loadRuns);
 loadRuns();
 </script>
 </body>

@@ -245,3 +245,16 @@ def fetch_admitted(cfg: dict, today: str = "", with_stats: bool = False):
         "max_los_days": int(f.get("max_los_days", 0) or 0),
     }
     return out, stats
+
+
+def test_connection(cfg: dict) -> dict:
+    """ทดสอบการเชื่อมต่อฐานข้อมูล HOSxP (อ่านอย่างเดียว SELECT COUNT)"""
+    conn = _connect(cfg)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS cnt FROM ward")
+            row = cur.fetchone() or {}
+            ward_count = int(row.get("cnt", 0))
+        return {"ok": True, "ward_count": ward_count}
+    finally:
+        conn.close()

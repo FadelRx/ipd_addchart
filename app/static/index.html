@@ -7,100 +7,253 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <h1>💊 IPDaddChart — Add ยา Continue ผู้ป่วยใน (HosXP)</h1>
-  <nav><a href="/logs">ประวัติการรัน</a><a href="/settings">ตั้งค่า</a></nav>
-</header>
-<main>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a href="/" class="brand">
+      <div class="brand-icon">💊</div>
+      <div>
+        <div class="brand-name">IPDaddChart</div>
+        <div class="brand-sub">ระบบคีย์ยา Continue IPD</div>
+      </div>
+    </a>
+    <div>
+      <p class="side-group-label">เมนูหลัก</p>
+      <nav class="side-nav">
+        <a href="/" class="side-link active">🏥 คีย์ยา Continue</a>
+        <a href="/logs" class="side-link">📜 ประวัติการรัน</a>
+        <a href="/settings" class="side-link">⚙ ตั้งค่าและเชื่อมต่อ</a>
+      </nav>
+    </div>
+    <div class="side-footer">
+      <div>ใช้ร่วมกับ HosXP v3</div>
+      <div id="sideModeLabel" style="font-weight:600;color:var(--primary-2)">กำลังตรวจสอบระบบ...</div>
+    </div>
+  </aside>
 
-<div class="notice" id="elevWarn" style="display:none;background:#fef2f2;border-color:#fecaca;color:#991b1b">
-  <span id="elevMsg"></span>
-  <div class="row" id="unblockRow" style="display:none;margin-top:8px">
-    <button id="btnUnblock">✔ ตรวจหน้าจอ HosXP แล้ว — ปลดล็อกเพื่อรันต่อ</button>
-    <span class="muted" id="unblockNote"></span>
+  <main class="content">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">คีย์ยา Continue ผู้ป่วยใน</h1>
+        <p class="page-sub">เลือกตึก ตรวจสอบรายชื่อ แล้วกดเริ่มคีย์ได้ในปุ่มเดียว — ระบบข้ามคนไม่มียาและคนแพ้ยาให้โดยอัตโนมัติ</p>
+      </div>
+      <div class="row">
+        <button class="secondary" id="btnFetchDb">🔄 รีเฟรชจาก HOSxP</button>
+        <button id="btnPickExcel">📄 นำเข้า Excel</button>
+        <input type="file" id="fileExcel" accept=".xlsx,.xlsm" style="display:none">
+      </div>
+    </div>
+
+    <!-- Pre-flight Status Bar (อัปเดตอัตโนมัติทุก 5 วินาทีเมื่อไม่ได้รัน) -->
+    <div class="preflight" id="preflightBar">
+      <span class="pill info" id="pfElev">กำลังเช็คสิทธิ์...</span>
+      <span class="pill info" id="pfDb">กำลังเช็ค DB...</span>
+      <span class="pill info" id="pfHosxp">กำลังเช็ค HosXP...</span>
+      <span class="pill info" id="pfMode">โหมด...</span>
+      <button class="sm" id="btnRecheck" style="margin-left:auto">เช็คใหม่</button>
+    </div>
+
+    <!-- First-time Onboarding Banner -->
+    <div class="card" id="setupGuide" style="display:none;border-color:var(--blue-line);background:var(--blue-bg)">
+      <h2 style="color:var(--primary-d)">👋 ยินดีต้อนรับสู่ IPDaddChart — ตั้งค่าครั้งแรกใน 1 นาที</h2>
+      <p class="muted" style="margin:0 0 12px;color:var(--ink)">
+        ยังไม่ได้เชื่อมต่อฐานข้อมูล HOSxP กรอก IP และบัญชีอ่านฐานข้อมูลครั้งเดียว แล้วเปิดใช้งานได้ทันทีทุกวัน
+      </p>
+      <a href="/settings" class="btn btn-primary">⚙ ไปหน้าตั้งค่าเริ่มต้น</a>
+    </div>
+
+    <!-- Elevation / Blocked Warning -->
+    <div class="notice err" id="elevWarn" style="display:none">
+      <div id="elevMsg" style="font-weight:600"></div>
+      <div class="row" id="unblockRow" style="display:none;margin-top:10px">
+        <button class="danger sm" id="btnUnblock">✔ ตรวจหน้าจอ HosXP แล้ว — ปลดล็อกเพื่อรันต่อ</button>
+        <span class="muted" id="unblockNote"></span>
+      </div>
+    </div>
+
+    <!-- KPI Summary Strip -->
+    <div class="kpi-grid" id="kpiGrid" style="display:none">
+      <div class="kpi-card k-blue">
+        <span class="kpi-label"><span class="dot dot-blue"></span> รอคีย์ (มียา)</span>
+        <span class="kpi-val" id="kpiWait">0</span>
+      </div>
+      <div class="kpi-card k-green">
+        <span class="kpi-label"><span class="dot dot-green"></span> ทำแล้ววันนี้</span>
+        <span class="kpi-val" id="kpiDone">0</span>
+      </div>
+      <div class="kpi-card k-gold">
+        <span class="kpi-label"><span class="dot dot-gold"></span> ไม่มียา (ข้ามอัตโนมัติ)</span>
+        <span class="kpi-val" id="kpiNoDrug">0</span>
+      </div>
+      <div class="kpi-card k-coral">
+        <span class="kpi-label"><span class="dot dot-coral"></span> ต้องตรวจเอง</span>
+        <span class="kpi-val" id="kpiReview">0</span>
+      </div>
+    </div>
+
+    <!-- Hero Action Card (Gradient Blue-Teal like PharmHajj) -->
+    <div class="card-hero" id="actionCard">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <div>
+          <h2 id="heroTitle">พร้อมคีย์ยา Continue</h2>
+          <div class="muted" id="heroSub">เลือกตึกด้านล่างแล้วกดเริ่มคีย์ได้เลย</div>
+        </div>
+        <div class="row">
+          <button class="white big" id="btnRun">▶ เริ่มคีย์จริง</button>
+          <button class="ghost-white" id="btnDryRun">🧪 ทดสอบก่อน</button>
+          <button class="danger big" id="btnStop" style="display:none">■ หยุด</button>
+        </div>
+      </div>
+      <div class="error" id="runError" style="color:#fecdd3;margin-top:8px"></div>
+    </div>
+
+    <!-- Live Progress Card -->
+    <div class="card" id="progWrap" style="display:none">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">⚡ ความคืบหน้าการทำงาน</h2>
+        <span id="runPhase" class="pill info"></span>
+      </div>
+      <div id="modeBanner" class="notice" style="margin-top:12px"></div>
+      <div class="progress"><div id="progBar"></div></div>
+      <div class="row" style="justify-content:space-between">
+        <span id="progText" style="font-weight:700;font-size:14px"></span>
+        <span id="curPatient" class="muted"></span>
+      </div>
+      <div class="logbox" id="liveLog" style="margin-top:12px"></div>
+      <div class="notice info" id="runSummary" style="display:none;margin-top:12px;white-space:pre-wrap;font-size:13.5px"></div>
+    </div>
+
+    <!-- Patient List Card -->
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <h2 style="margin:0"><span class="rank-badge">1</span> รายชื่อผู้ป่วยใน (เลือกตึกที่จะคีย์)</h2>
+        <span class="muted" id="srcInfo"></span>
+      </div>
+      <div class="error" id="srcError" style="margin-bottom:8px"></div>
+
+      <div id="listWrap" style="display:none">
+        <!-- Ward Chip Tabs -->
+        <div class="chip-row" id="wardChips"></div>
+
+        <!-- Search & Select Controls -->
+        <div class="row" style="margin:12px 0;justify-content:space-between">
+          <div class="searchbar">
+            <span>🔍</span>
+            <input id="searchBox" type="search" placeholder="ค้นหา HN, AN, ชื่อ-สกุล หรือเลขเตียง...">
+          </div>
+          <div class="row">
+            <label class="chk"><input type="checkbox" id="chkAll" checked> เลือกทั้งหมดที่มียา</label>
+            <span class="pill info" id="selCount">0 คน</span>
+          </div>
+        </div>
+
+        <div class="notice info" id="pickWardHint" style="display:none">
+          👆 กดเลือกตึกจากปุ่มด้านบนก่อน — โปรแกรมจะคีย์เฉพาะคนที่แสดงอยู่ในตารางเท่านั้น
+        </div>
+
+        <div class="tablewrap" id="tableWrap">
+          <table id="ptTable">
+            <thead>
+              <tr>
+                <th style="width:36px"></th>
+                <th>เตียง</th>
+                <th>AN</th>
+                <th>HN</th>
+                <th>ชื่อ-สกุล</th>
+                <th>Ward</th>
+                <th>วันนอน</th>
+                <th>รายการยา</th>
+                <th>สถานะ</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Glass Confirm Modal -->
+<div class="modal-backdrop" id="confirmModal">
+  <div class="modal-box">
+    <h3 id="modalTitle">ยืนยันการทำรายการ</h3>
+    <p id="modalBody"></p>
+    <div class="modal-actions">
+      <button id="modalCancel">ยกเลิก</button>
+      <button class="primary" id="modalOk">ยืนยัน</button>
+    </div>
   </div>
 </div>
 
-<div class="card">
-  <h2>1) รายชื่อผู้ป่วยที่ admit อยู่</h2>
-  <div class="row">
-    <button class="primary" id="btnFetchDb">⬇ ดึงจากฐานข้อมูล HOSxP</button>
-    <button id="btnPickExcel">📄 เลือกไฟล์ Excel (an หรือ hn)</button>
-    <input type="file" id="fileExcel" accept=".xlsx,.xlsm" style="display:none">
-    <span class="muted" id="srcInfo"></span>
-  </div>
-  <div class="error" id="srcError"></div>
-  <div id="listWrap" style="display:none">
-    <div class="row" style="margin-top:10px">
-      <label class="chk">แสดง ward: <select id="wardFilter"></select></label>
-      <label class="chk"><input type="checkbox" id="chkAll" checked> เลือกทั้งหมดที่แสดงอยู่</label>
-      <span class="muted" id="selCount"></span>
-    </div>
-    <div class="notice" id="pickWardHint" style="display:none">
-      เลือก ward ที่จะคีย์จากช่อง "แสดง ward" ด้านบนก่อน — โปรแกรมจะคีย์เฉพาะคนที่แสดงอยู่ในตารางเท่านั้น
-    </div>
-    <div class="tablewrap" id="tableWrap">
-      <table id="ptTable">
-        <thead><tr><th></th><th>เตียง</th><th>AN</th><th>HN</th><th>ชื่อ-สกุล</th><th>Ward</th><th>วันนอน</th><th>รายการยา</th><th>สถานะ</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </div>
-</div>
+<!-- Toast -->
+<div class="toast" id="toast"></div>
 
-<div class="card">
-  <h2>2) เริ่มคีย์</h2>
-  <div class="notice">
-    เปิดโปรแกรม HosXP ทิ้งไว้บนหน้าจอ และ<b>อย่าใช้เมาส์/คีย์บอร์ดระหว่างโรบอททำงาน</b> —
-    ครั้งแรกให้รันโหมดทดสอบก่อนเสมอ (โหลดคนไข้อย่างเดียว ไม่กดเพิ่มยา/บันทึก)
-  </div>
-  <div class="row">
-    <label class="chk"><input type="checkbox" id="chkDry" checked> โหมดทดสอบ (dry-run — ไม่เพิ่มยา ไม่บันทึก)</label>
-  </div>
-  <div class="row" style="margin-top:12px">
-    <button class="primary big" id="btnRun">▶ เริ่มคีย์</button>
-    <button class="danger" id="btnStop" style="display:none">■ หยุด</button>
-    <span id="runPhase" class="muted"></span>
-  </div>
-  <div class="error" id="runError"></div>
-  <div id="progWrap" style="display:none">
-    <div id="modeBanner" class="notice" style="margin-top:12px"></div>
-    <div class="progress"><div id="progBar"></div></div>
-    <div class="row">
-      <span id="progText" class="muted"></span>
-      <span id="curPatient" class="muted"></span>
-    </div>
-    <div class="logbox" id="liveLog" style="margin-top:10px"></div>
-    <div class="notice" id="runSummary"
-         style="display:none;margin-top:10px;white-space:pre-wrap;font-size:13px"></div>
-  </div>
-</div>
-
-</main>
 <script>
 let patients = [];
-let wardFilter = "";     // "" = ยังไม่เลือก ward, "*" = ทุก ward, นอกนั้นคือชื่อ ward
+let wardFilter = localStorage.getItem("ipdaddchart.lastWard") || "";
+let searchQuery = "";
 let source = "";
-let patientKey = "hn";   // ช่องที่โรบอทจะคีย์ลง HosXP (ตั้งได้ที่หน้าตั้งค่า)
+let patientKey = "hn";
+let inputMode = "input";
 let pollTimer = null;
+let preflightTimer = null;
 let pollBusy = false;
 let watchRunId = null;
 let lastLogId = 0;
 let stopRequested = false;
 
 const $ = (id) => document.getElementById(id);
+const NO_WARD = "(ไม่ระบุ ward)";
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 }
 
-const NO_WARD = "(ไม่ระบุ ward)";
+function showToast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(showToast._tm);
+  showToast._tm = setTimeout(() => t.classList.remove("show"), 3200);
+}
+
+function askConfirm(title, body, okLabel = "ยืนยัน", okClass = "primary") {
+  return new Promise((resolve) => {
+    $("modalTitle").textContent = title;
+    $("modalBody").textContent = body;
+    const okBtn = $("modalOk");
+    okBtn.textContent = okLabel;
+    okBtn.className = okClass;
+    const modal = $("confirmModal");
+    modal.classList.add("open");
+    const close = (val) => {
+      modal.classList.remove("open");
+      okBtn.onclick = null;
+      $("modalCancel").onclick = null;
+      resolve(val);
+    };
+    okBtn.onclick = () => close(true);
+    $("modalCancel").onclick = () => close(false);
+  });
+}
 
 function isRunnable(p) {
   return !!p[patientKey] && !p.needs_review && !p.done_today;
 }
 
-// จัดกลุ่มตาม ward เพื่อให้เภสัชกรเลือกคีย์ทีละตึกได้ — เรียงตามชื่อ ward แบบไทย
+function isAutoChecked(p) {
+  return isRunnable(p) && p.drug_count !== 0;
+}
+
+function matchesSearch(p) {
+  if (!searchQuery) return true;
+  const q = searchQuery.toLowerCase();
+  return String(p.hn || "").toLowerCase().includes(q)
+    || String(p.an || "").toLowerCase().includes(q)
+    || String(p.ptname || "").toLowerCase().includes(q)
+    || String(p.bedno || "").toLowerCase().includes(q);
+}
+
 function groupByWard() {
   const map = new Map();
   patients.forEach((p, i) => {
@@ -110,11 +263,10 @@ function groupByWard() {
   });
   return [...map.entries()]
     .sort((a, b) => (a[0] === NO_WARD) - (b[0] === NO_WARD) || a[0].localeCompare(b[0], "th"))
-    // เรียงในแต่ละตึกตามเลขเตียง เพื่อให้ไล่คีย์ตรงกับใบรายชื่อที่ปรินต์จากหอผู้ป่วย
     .map(([ward, idx]) => ({
       ward,
       idx: idx.sort((x, y) =>
-        String(patients[x].bed_sort || "￿").localeCompare(String(patients[y].bed_sort || "￿"))),
+        String(patients[x].bed_sort || "\ufffd").localeCompare(String(patients[y].bed_sort || "\ufffd"))),
     }));
 }
 
@@ -122,14 +274,14 @@ function rowHtml(p, i) {
   const runnable = !!p[patientKey] && !p.needs_review;
   let status;
   if (!p.needs_review && !p.done_today && runnable && p.drug_count === 0) {
-    // ไม่มียา continue ให้ยกมา — กดไปก็จะเจอ "No Item" จึงไม่ควรขึ้นว่า "รอคีย์"
-    status = '<span class="badge skip">ไม่มียา</span> <span class="muted">ไม่มีรายการยา continue ให้ยกมา</span>';
+    status = '<span class="badge skip">ไม่มียา</span> <span class="muted">ข้ามอัตโนมัติ</span>';
   } else if (p.needs_review) {
-    status = `<span class="badge fail">⚠ ต้องตรวจเอง</span> <span class="muted">เคยจบแบบไม่รู้ผลการบันทึก ${esc(p.done_info || "")}</span>` +
-      ` <button data-clear="${i}" style="padding:2px 8px;font-size:12px">ตรวจแล้ว ยายังไม่เข้า → ให้ลองใหม่</button>` +
-      ` <button data-confirm="${i}" style="padding:2px 8px;font-size:12px">ตรวจแล้ว ยาเข้าแล้ว → ไม่ต้องคีย์ซ้ำ</button>`;
+    status = `<span class="badge fail">⚠ ต้องตรวจเอง</span> <span class="muted">${esc(p.done_info || "")}</span>` +
+      `<div class="row" style="margin-top:4px;gap:6px">` +
+      `<button class="sm" data-clear="${i}">ยายังไม่เข้า → ลองใหม่</button>` +
+      `<button class="sm secondary" data-confirm="${i}">ยาเข้าแล้ว → ทำแล้ว</button></div>`;
   } else if (p.done_today) {
-    status = `<span class="badge done">ทำแล้ว</span> <span class="muted">${esc(p.done_info || "")}</span>`;
+    status = `<span class="badge done">✔ ทำแล้ว</span> <span class="muted">${esc(p.done_info || "")}</span>`;
   } else if (!runnable) {
     status = `<span class="badge fail">ไม่มี ${esc(patientKey.toUpperCase())}</span> <span class="muted">${esc(p.note || "")}</span>`;
   } else {
@@ -138,56 +290,76 @@ function rowHtml(p, i) {
   const los = p.los_days === "" || p.los_days === undefined ? "" : String(p.los_days);
   const losCell = (los !== "" && +los > 180)
     ? `<span class="badge skip">${esc(los)} วัน</span>` : esc(los);
-  return `<td><input type="checkbox" data-i="${i}" ${isRunnable(p) ? "checked" : ""}></td>` +
+  return `<td><input type="checkbox" data-i="${i}" ${isAutoChecked(p) ? "checked" : ""}></td>` +
     `<td><b>${esc(p.bedno) || "-"}</b></td>` +
-    `<td>${esc(p.an) || "-"}</td><td>${esc(p.hn)}</td><td>${esc(p.ptname)}</td>` +
+    `<td>${esc(p.an) || "-"}</td><td>${esc(p.hn)}</td><td><b>${esc(p.ptname)}</b></td>` +
     `<td>${esc(p.ward_name || p.ward)}</td><td>${losCell}</td><td>${drugCell(p)}</td><td>${status}</td>`;
 }
 
-// จำนวนรายการยา continue ที่ Add Chart F5 จะยกมา — 0 แปลว่ากดไปก็จะเจอ "No Item"
 function drugCell(p) {
   if (p.drug_count === undefined || p.drug_count === null) return '<span class="muted">—</span>';
   const n = +p.drug_count;
-  if (n === 0) {
-    return '<span class="badge skip" title="ไม่พบรายการยาของ AN นี้ในช่วงที่ตรวจ">0 — จะได้ No Item</span>';
-  }
-  return `<span title="จากชาร์ตยาวันที่ ${esc(p.drug_rx_date)}">${n} รายการ</span>` +
-    `<br><span class="muted" style="font-size:12px">${esc(p.drug_rx_date)}</span>`;
+  if (n === 0) return '<span class="badge skip" title="ไม่พบรายการยา continue">0 รายการ</span>';
+  return `<span style="font-weight:600;color:var(--primary-2)" title="จากชาร์ตยาวันที่ ${esc(p.drug_rx_date)}">${n} รายการ</span>` +
+    `<br><span class="muted" style="font-size:11.5px">${esc(p.drug_rx_date)}</span>`;
 }
 
-// เติมตัวเลือกใน dropdown กรอง ward — รักษาค่าที่เลือกไว้ถ้ายังมี ward นั้นอยู่
-function buildWardFilter(groups) {
-  const sel = $("wardFilter");
-  const total = patients.length;
-  const opts = [`<option value="">— เลือก ward —</option>`];
-  groups.forEach(g => {
-    const waiting = g.idx.filter(i => isRunnable(patients[i])).length;
-    opts.push(`<option value="${esc(g.ward)}">${esc(g.ward)} (${g.idx.length} คน · รอคีย์ ${waiting})</option>`);
-  });
-  opts.push(`<option value="*">ทุก ward (${total} คน)</option>`);
-  sel.innerHTML = opts.join("");
-  // ward ที่เลือกไว้อาจหายไปหลังโหลดรายชื่อใหม่ — ถอยไปเป็น "ยังไม่เลือก" แทนที่จะโชว์คนผิดตึก
+function renderWardChips(groups) {
   if (wardFilter !== "*" && wardFilter && !groups.some(g => g.ward === wardFilter)) wardFilter = "";
-  sel.value = wardFilter;
+  const wrap = $("wardChips");
+  wrap.innerHTML = "";
+
+  const makeChip = (val, label, waitCount, totalCount) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip-tab" + (wardFilter === val ? " active" : "");
+    btn.innerHTML = `${esc(label)} <span class="chip-cnt ${waitCount ? "has-wait" : ""}">${waitCount}/${totalCount}</span>`;
+    btn.addEventListener("click", () => {
+      wardFilter = val;
+      try { localStorage.setItem("ipdaddchart.lastWard", wardFilter); } catch (e) {}
+      renderTable();
+    });
+    wrap.appendChild(btn);
+  };
+
+  groups.forEach(g => {
+    const wait = g.idx.filter(i => isAutoChecked(patients[i])).length;
+    makeChip(g.ward, g.ward, wait, g.idx.length);
+  });
+  const totalWait = patients.filter(isAutoChecked).length;
+  makeChip("*", "ทุกตึก", totalWait, patients.length);
 }
 
-// ward ที่จะแสดงในตาราง — ค่าเริ่มต้นคือ "ยังไม่เลือก" ไม่กางคนไข้ทั้งโรงพยาบาลออกมา
 function shownGroups(groups) {
-  if (wardFilter === "*") return groups;
-  if (!wardFilter) return [];
-  return groups.filter(g => g.ward === wardFilter);
+  let picked = wardFilter === "*" ? groups : (wardFilter ? groups.filter(g => g.ward === wardFilter) : []);
+  if (!searchQuery) return picked;
+  return picked
+    .map(g => ({ ward: g.ward, idx: g.idx.filter(i => matchesSearch(patients[i])) }))
+    .filter(g => g.idx.length > 0);
+}
+
+function updateKpis(shown) {
+  const list = shown.length ? shown.flatMap(g => g.idx.map(i => patients[i])) : patients;
+  $("kpiGrid").style.display = patients.length ? "" : "none";
+  $("kpiWait").textContent = list.filter(isAutoChecked).length;
+  $("kpiDone").textContent = list.filter(p => p.done_today).length;
+  $("kpiNoDrug").textContent = list.filter(p => isRunnable(p) && p.drug_count === 0).length;
+  $("kpiReview").textContent = list.filter(p => p.needs_review).length;
 }
 
 function renderTable() {
   const tb = $("ptTable").querySelector("tbody");
   tb.innerHTML = "";
   const all = groupByWard();
-  buildWardFilter(all);
+  renderWardChips(all);
   const shown = shownGroups(all);
-  $("pickWardHint").style.display = shown.length ? "none" : "";
+  updateKpis(shown);
+
+  $("pickWardHint").style.display = (!wardFilter) ? "" : "none";
   $("tableWrap").style.display = shown.length ? "" : "none";
+
   shown.forEach((g, gi) => {
-    const waiting = g.idx.filter(i => isRunnable(patients[i])).length;
+    const waiting = g.idx.filter(i => isAutoChecked(patients[i])).length;
     const noDrug = g.idx.filter(i => isRunnable(patients[i]) && patients[i].drug_count === 0).length;
     const head = document.createElement("tr");
     head.className = "grp";
@@ -207,6 +379,7 @@ function renderTable() {
       tb.appendChild(tr);
     });
   });
+
   $("listWrap").style.display = "";
   const thead = $("ptTable").querySelector("thead");
   document.documentElement.style.setProperty("--thead-h", thead.getBoundingClientRect().height + "px");
@@ -219,7 +392,10 @@ function selectedPatients() {
     .filter(c => c.checked).map(c => patients[+c.dataset.i]);
 }
 
-// ช่องหัวกลุ่มสะท้อนสถานะจริงของแถวข้างใน — ติ๊กบางส่วนให้ขึ้นขีดกลาง
+function wardRowBoxes(gi) {
+  return [...$("ptTable").querySelectorAll(`tbody tr[data-grp="${gi}"] input[data-i]`)];
+}
+
 function syncWardBoxes() {
   $("ptTable").querySelectorAll("tbody input[data-ward]").forEach(box => {
     const rows = wardRowBoxes(box.dataset.ward).filter(c => !c.disabled);
@@ -229,40 +405,48 @@ function syncWardBoxes() {
   });
 }
 
-function wardRowBoxes(gi) {
-  return [...$("ptTable").querySelectorAll(`tbody tr[data-grp="${gi}"] input[data-i]`)];
-}
-
 function updateSelCount() {
   const sel = selectedPatients();
   const shown = $("ptTable").querySelectorAll("tbody input[data-i]").length;
-  const wards = new Set(sel.map(p => String(p.ward_name || p.ward || "").trim() || NO_WARD));
-  // นับจาก "ที่แสดงอยู่" ไม่ใช่ทั้งหมด เพราะคีย์ได้เฉพาะคนที่ผ่านตัวกรองมาอยู่ในตาราง
-  $("selCount").textContent = shown
-    ? `เลือก ${sel.length} จาก ${shown} คนที่แสดงอยู่` +
-      (wards.size > 1 ? ` · ${wards.size} ward` : "") +
-      (shown < patients.length ? ` (ทั้งหมด ${patients.length} คน)` : "")
-    : `ยังไม่ได้เลือก ward — มีผู้ป่วยทั้งหมด ${patients.length} คน`;
+  const wards = [...new Set(sel.map(p => String(p.ward_name || p.ward || "").trim() || NO_WARD))];
+  $("selCount").textContent = shown ? `เลือก ${sel.length}/${shown} คน` : `ยังไม่เลือกตึก`;
+
+  if (!wardFilter) {
+    $("heroTitle").textContent = "เลือกตึกที่ต้องการคีย์ยา";
+    $("heroSub").textContent = patients.length
+      ? `พบผู้ป่วย admit ทั้งหมด ${patients.length} คน — กดปุ่มชื่อตึกด้านล่างเพื่อเลือก`
+      : "กำลังเตรียมรายชื่อผู้ป่วย...";
+    $("btnRun").textContent = "▶ เริ่มคีย์จริง";
+  } else if (sel.length === 0) {
+    $("heroTitle").textContent = wardFilter === "*" ? "ทุกตึก — ไม่มีผู้ป่วยรอคีย์" : `${wardFilter} — คีย์ครบแล้ว`;
+    $("heroSub").textContent = "ไม่มีรายการที่ถูกติ๊กเลือกในตารางตอนนี้";
+    $("btnRun").textContent = "▶ เริ่มคีย์จริง (0 คน)";
+  } else {
+    const label = wards.length === 1 ? wards[0] : `${wards.length} ตึก`;
+    $("heroTitle").textContent = `พร้อมคีย์: ${label} (${sel.length} คน)`;
+    $("heroSub").textContent = inputMode === "messages"
+      ? "โหมดไม่แย่งเมาส์ (messages) — เปิดหน้า IPD Medication Profile ทิ้งไว้แล้วใช้งานเครื่องต่อได้"
+      : "โหมดเมาส์จริง (input) — เปิดหน้า IPD Medication Profile ทิ้งไว้และอย่าแตะเมาส์ระหว่างคีย์";
+    $("btnRun").textContent = `▶ เริ่มคีย์จริง (${sel.length} คน)`;
+  }
 }
 
-$("wardFilter").addEventListener("change", () => {
-  wardFilter = $("wardFilter").value;
+$("searchBox").addEventListener("input", () => {
+  searchQuery = $("searchBox").value.trim();
   renderTable();
 });
 
 $("ptTable").addEventListener("change", (ev) => {
   const box = ev.target;
   if (box.dataset.ward !== undefined) {
-    // ติ๊กหัว ward = เลือกทั้งตึก แต่ข้ามคนที่ทำไปแล้ว/ต้องตรวจเอง/ไม่มีคีย์
     wardRowBoxes(box.dataset.ward).forEach(c => {
-      c.checked = box.checked && isRunnable(patients[+c.dataset.i]);
+      c.checked = box.checked && isAutoChecked(patients[+c.dataset.i]);
     });
   }
   syncWardBoxes();
   updateSelCount();
 });
 
-// ย่อ/ขยายรายชื่อในแต่ละ ward
 $("ptTable").addEventListener("click", (ev) => {
   const btn = ev.target.closest("button[data-toggle]");
   if (!btn) return;
@@ -273,89 +457,90 @@ $("ptTable").addEventListener("click", (ev) => {
   btn.textContent = collapse ? "▸" : "▾";
 });
 
-// ปลดสถานะ "ต้องตรวจเอง" — ใช้เมื่อเภสัชกรเข้าไปดูใน HosXP แล้วพบว่ายายังไม่เข้า
 $("ptTable").addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("button[data-clear]");
-  if (!btn) return;
-  const p = patients[+btn.dataset.clear];
-  if (!confirm(
-    `ยืนยันว่าเข้าไปตรวจใน HosXP แล้ว และ ${p.ptname || ""} (HN ${p.hn}) ยังไม่ได้ยารอบนี้ ?\n\n` +
-    `ถ้ายาเข้าไปแล้วแต่กดปุ่มนี้ คนไข้จะได้ยาซ้ำ`)) return;
-  btn.disabled = true;
-  try {
-    const r = await fetch("/api/patients/clear_review", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ an: p.an, hn: p.hn })
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.detail || r.statusText);
-    p.needs_review = false; p.done_today = false; p.done_info = "";
-    renderTable();
-  } catch (e) {
-    btn.disabled = false;
-    $("srcError").textContent = "ปลดสถานะไม่สำเร็จ: " + e.message;
+  const clearBtn = ev.target.closest("button[data-clear]");
+  if (clearBtn) {
+    const p = patients[+clearBtn.dataset.clear];
+    const ok = await askConfirm(
+      "ยืนยันว่ายายังไม่เข้า",
+      `ตรวจใน HosXP แล้วพบว่า ${p.ptname || ""} (HN ${p.hn}) ยังไม่ได้ยารอบนี้ใช่ไหม?\n\nถ้ายาเข้าไปแล้วแต่กดปุ่มนี้ คนไข้จะได้ยาซ้ำ`,
+      "ใช่ — ให้ลองคีย์ใหม่", "danger"
+    );
+    if (!ok) return;
+    clearBtn.disabled = true;
+    try {
+      const r = await fetch("/api/patients/clear_review", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ an: p.an, hn: p.hn })
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || r.statusText);
+      p.needs_review = false; p.done_today = false; p.done_info = "";
+      renderTable();
+      showToast("ปลดสถานะเรียบร้อย — พร้อมคีย์ใหม่");
+    } catch (e) {
+      clearBtn.disabled = false;
+      $("srcError").textContent = "ปลดสถานะไม่สำเร็จ: " + e.message;
+    }
+    return;
+  }
+
+  const confBtn = ev.target.closest("button[data-confirm]");
+  if (confBtn) {
+    const p = patients[+confBtn.dataset.confirm];
+    const ok = await askConfirm(
+      "ยืนยันว่ายาเข้าเรียบร้อยแล้ว",
+      `ตรวจใน HosXP แล้วพบว่า ${p.ptname || ""} (HN ${p.hn}) ได้ยารอบนี้เรียบร้อยแล้วใช่ไหม?\n\nระบบจะนับว่า "ทำแล้ว" และไม่คีย์ซ้ำ`,
+      "ใช่ — นับว่าทำแล้ว", "teal"
+    );
+    if (!ok) return;
+    confBtn.disabled = true;
+    try {
+      const r = await fetch("/api/patients/confirm_review", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ an: p.an, hn: p.hn })
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || r.statusText);
+      p.needs_review = false; p.done_today = true;
+      renderTable();
+      showToast("บันทึกว่าทำแล้วเรียบร้อย ✅");
+    } catch (e) {
+      confBtn.disabled = false;
+      $("srcError").textContent = "ยืนยันไม่สำเร็จ: " + e.message;
+    }
   }
 });
 
-// ยืนยันว่า "ยาเข้าไปแล้ว" — ใช้เมื่อเภสัชกรตรวจใน HosXP แล้วพบว่ารายการยาถูกบันทึกเรียบร้อย
-// (กรณีที่โรบอทกดบันทึกสำเร็จแต่สะดุดตอนเก็บกวาดหน้าจอ จึงไม่รู้ผล)
-$("ptTable").addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("button[data-confirm]");
-  if (!btn) return;
-  const p = patients[+btn.dataset.confirm];
-  if (!confirm(
-    `ยืนยันว่าเข้าไปตรวจใน HosXP แล้ว และ ${p.ptname || ""} (HN ${p.hn}) ได้ยารอบนี้เรียบร้อยแล้ว ?\n\n` +
-    `ระบบจะนับว่า "ทำแล้ว" และไม่คีย์ให้อีกในรอบถัดไป`)) return;
-  btn.disabled = true;
-  try {
-    const r = await fetch("/api/patients/confirm_review", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ an: p.an, hn: p.hn })
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.detail || r.statusText);
-    p.needs_review = false; p.done_today = true;
-    renderTable();
-  } catch (e) {
-    btn.disabled = false;
-    $("srcError").textContent = "ยืนยันไม่สำเร็จ: " + e.message;
-  }
-});
 $("chkAll").addEventListener("change", () => {
   const on = $("chkAll").checked;
   $("ptTable").querySelectorAll("tbody input[data-i]").forEach(c => {
-    c.checked = on && isRunnable(patients[+c.dataset.i]);
+    c.checked = on && isAutoChecked(patients[+c.dataset.i]);
   });
   syncWardBoxes();
   updateSelCount();
 });
 
 async function fetchDb() {
-  $("srcError").textContent = ""; $("srcInfo").textContent = "กำลังดึงข้อมูล...";
+  $("srcError").textContent = "";
+  $("srcInfo").textContent = "กำลังดึงรายชื่อจาก HOSxP...";
+  $("btnFetchDb").disabled = true;
   try {
     const r = await fetch("/api/patients/db");
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || r.statusText);
     patients = j.patients; source = "db"; patientKey = j.patient_key || "hn";
     const wards = new Set(patients.map(p => String(p.ward_name || p.ward || "").trim() || NO_WARD));
-    let info = `จากฐานข้อมูล — ผู้ป่วย admit อยู่ ${patients.length} คน ใน ${wards.size} ward` +
-      ` (โรบอทจะคีย์ด้วย ${patientKey.toUpperCase()})`;
-    const fs = j.filter_stats;
-    if (fs && fs.dropped_total) {
-      const why = Object.entries(fs.dropped || {}).map(([k, v]) => `${k} ${v}`).join(", ");
-      info += ` — ตัดแถวค้างที่ไม่ได้นอนจริงออก ${fs.dropped_total} คน (${why})`;
-    }
-    const noDrug = patients.filter(p => p.drug_count === 0).length;
-    if (noDrug) info += ` — ⚠ ${noDrug} คนไม่มียา continue (กดแล้วจะได้ No Item)`;
-    $("srcInfo").textContent = info;
+    $("srcInfo").textContent = `ผู้ป่วย admit ${patients.length} คน · ${wards.size} ตึก`;
     if (j.drug_count_error) {
-      $("srcError").textContent = "⚠ ดึงจำนวนรายการยาไม่ได้: " + j.drug_count_error +
-        " (คอลัมน์ 'รายการยา' จะว่าง — ไม่กระทบการคีย์)";
+      $("srcError").textContent = "⚠ ดึงจำนวนรายการยาไม่ได้: " + j.drug_count_error;
     }
     renderTable();
   } catch (e) {
     $("srcInfo").textContent = "";
     $("srcError").textContent = "ดึงข้อมูลไม่สำเร็จ: " + e.message;
+  } finally {
+    $("btnFetchDb").disabled = false;
   }
 }
 $("btnFetchDb").addEventListener("click", fetchDb);
@@ -364,7 +549,7 @@ $("btnPickExcel").addEventListener("click", () => $("fileExcel").click());
 $("fileExcel").addEventListener("change", async () => {
   const f = $("fileExcel").files[0];
   if (!f) return;
-  $("srcError").textContent = ""; $("srcInfo").textContent = "กำลังอ่านไฟล์...";
+  $("srcError").textContent = ""; $("srcInfo").textContent = "กำลังอ่านไฟล์ Excel...";
   const fd = new FormData();
   fd.append("file", f);
   try {
@@ -372,17 +557,12 @@ $("fileExcel").addEventListener("change", async () => {
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || r.statusText);
     patients = j.patients; source = "excel"; patientKey = j.patient_key || "hn";
-    let info = `จากไฟล์ ${f.name} — ${patients.length} คน (โรบอทจะคีย์ด้วย ${patientKey.toUpperCase()})`;
-    if (j.enriched_from_db) info += ` (เติม AN จาก DB ให้ ${j.enriched_from_db} คน)`;
-    if (j.ambiguous_hn) info += ` — ⚠ ${j.ambiguous_hn} คนมี admit ค้างหลายราย ต้องใส่ AN เอง`;
-    if (j.missing_key_count) info += ` — ⚠ ${j.missing_key_count} คนไม่มี ${patientKey.toUpperCase()} จะถูกข้าม`;
-    $("srcInfo").textContent = info;
+    $("srcInfo").textContent = `จากไฟล์ ${f.name} — ${patients.length} คน`;
     if (j.db_lookup_error) {
-      $("srcError").textContent =
-        "⚠ แปลง HN เป็น AN ไม่ได้ — ต่อฐานข้อมูล HOSxP ไม่สำเร็จ: " + j.db_lookup_error +
-        " (คนที่ไม่มี AN จะถูกข้าม ไม่ได้แปลว่าจำหน่ายแล้ว)";
+      $("srcError").textContent = "⚠ แปลง HN เป็น AN ไม่ได้: " + j.db_lookup_error;
     }
     renderTable();
+    showToast(`โหลดไฟล์ ${f.name} สำเร็จ (${patients.length} คน)`);
   } catch (e) {
     $("srcInfo").textContent = "";
     $("srcError").textContent = "อ่านไฟล์ไม่สำเร็จ: " + e.message;
@@ -390,50 +570,59 @@ $("fileExcel").addEventListener("change", async () => {
   $("fileExcel").value = "";
 });
 
-// ---------- run ----------
+function setRunButtonsDisabled(disabled) {
+  $("btnRun").disabled = disabled;
+  $("btnDryRun").disabled = disabled;
+}
 
-async function startRun() {
+async function startRun(dry) {
   $("runError").textContent = "";
   const sel = selectedPatients();
   if (!sel.length) {
     $("runError").textContent = wardFilter
       ? "ยังไม่ได้เลือกผู้ป่วย — ติ๊กเลือกในตารางก่อน"
-      : "ยังไม่ได้เลือก ward — เลือกจากช่อง \"แสดง ward\" ก่อน แล้วติ๊กคนที่จะคีย์";
+      : "ยังไม่ได้เลือกตึก — กดปุ่มชื่อตึกด้านล่างก่อน";
     return;
   }
-  const dry = $("chkDry").checked;
-  // บอก ward ในกล่องยืนยันด้วย — คนใช้งานคีย์ทีละตึก ต้องเห็นชัดว่ารอบนี้คือตึกไหน
   const wards = [...new Set(sel.map(p => String(p.ward_name || p.ward || "").trim() || NO_WARD))];
-  const scope = wards.length === 1 ? `${wards[0]} จำนวน ${sel.length} คน`
-    : `${sel.length} คน จาก ${wards.length} ward`;
-  const msg = dry
-    ? `รันโหมดทดสอบ ${scope} (ไม่เพิ่มยา/ไม่บันทึก) ?`
-    : `⚠ จะคีย์ Add ยา continue + บันทึก (F9) จริง\n${scope}\n\nตรวจรายชื่อแล้วใช่ไหม?`;
-  if (!confirm(msg)) return;
-  $("btnRun").disabled = true;   // กันกดซ้ำระหว่างรอเซิร์ฟเวอร์ตอบ
+  const scope = wards.length === 1 ? `${wards[0]} จำนวน ${sel.length} คน` : `${sel.length} คน จาก ${wards.length} ตึก`;
+  const ok = await askConfirm(
+    dry ? "ยืนยันการรันโหมดทดสอบ" : "ยืนยันการคีย์ยา Continue จริง",
+    dry
+      ? `จะรันโหมดทดสอบ ${scope}\n(เรียกดูคนไข้ทีละคน ไม่กดเพิ่มยา และไม่บันทึก)`
+      : `จะคีย์ Add ยา Continue + บันทึก (F9) จริง\nเป้าหมาย: ${scope}\n\nตรวจสอบรายชื่อและเปิดหน้า IPD Medication Profile พร้อมแล้วใช่ไหม?`,
+    dry ? "🧪 เริ่มทดสอบ" : "▶ เริ่มคีย์จริง",
+    dry ? "primary" : "teal"
+  );
+  if (!ok) return;
+
+  setRunButtonsDisabled(true);
   try {
     const r = await fetch("/api/run", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ patients: sel, dry_run: dry, source })
+      body: JSON.stringify({ patients: sel, dry_run: !!dry, source })
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || r.statusText);
     watchRun(j.run_id);
   } catch (e) {
-    $("btnRun").disabled = false;
+    setRunButtonsDisabled(false);
     $("runError").textContent = "เริ่มงานไม่สำเร็จ: " + e.message;
   }
 }
-$("btnRun").addEventListener("click", startRun);
+$("btnRun").addEventListener("click", () => startRun(false));
+$("btnDryRun").addEventListener("click", () => startRun(true));
 
 $("btnStop").addEventListener("click", async () => {
-  if (!confirm("หยุดงานหลังจบคนปัจจุบัน ?")) return;
+  const ok = await askConfirm("หยุดการทำงาน", "ต้องการหยุดงานหลังจบคนไข้คนปัจจุบันใช่ไหม?", "■ หยุดงาน", "danger");
+  if (!ok) return;
   $("btnStop").disabled = true;
   try {
     const r = await fetch("/api/stop", { method: "POST" });
     if (!r.ok) throw new Error(r.statusText);
     stopRequested = true;
     $("btnStop").textContent = "■ สั่งหยุดแล้ว";
+    showToast("สั่งหยุดแล้ว — จะหยุดหลังจบคนปัจจุบัน");
   } catch (e) {
     $("btnStop").disabled = false;
     $("runError").textContent = "สั่งหยุดไม่สำเร็จ: " + e.message;
@@ -447,7 +636,7 @@ function watchRun(runId) {
   $("runSummary").style.display = "none";
   $("runSummary").textContent = "";
   $("progWrap").style.display = "";
-  $("btnRun").disabled = true;
+  setRunButtonsDisabled(true);
   $("btnStop").disabled = false;
   $("btnStop").textContent = "■ หยุด";
   $("btnStop").style.display = "";
@@ -459,18 +648,17 @@ function setModeBanner(dryRun, running) {
   const b = $("modeBanner");
   if (dryRun) {
     b.textContent = "🧪 โหมดทดสอบ — ไม่มีการเพิ่มยาหรือบันทึกใด ๆ ใน HosXP";
-    b.style.background = "#eff6ff"; b.style.borderColor = "#bfdbfe"; b.style.color = "#1e40af";
+    b.className = "notice info";
   } else {
-    b.textContent = (running ? "⚠ กำลังคีย์ยาจริงและบันทึกลง HosXP" : "⚠ รอบนี้เป็นการคีย์ยาจริง")
-      + " — ห้ามแตะเมาส์/คีย์บอร์ด";
-    b.style.background = "#fef2f2"; b.style.borderColor = "#fecaca"; b.style.color = "#991b1b";
+    b.textContent = (running ? "⚡ กำลังคีย์ยาจริงและบันทึกลง HosXP" : "✅ รอบนี้เป็นการคีย์ยาจริง")
+      + (inputMode === "messages" ? " (โหมดไม่แย่งเมาส์)" : " — ห้ามแตะเมาส์/คีย์บอร์ด");
+    b.className = running ? "notice err" : "notice ok";
   }
 }
 
 function showElevation(st) {
   const w = $("elevWarn");
   const blocked = !!st.blocked;
-  // ปุ่มปลดล็อกโผล่เฉพาะตอนถูกล็อกจากขั้นตอนค้าง — สิทธิ์แอดมินไม่พอ ปลดเองไม่ได้
   $("unblockRow").style.display = blocked ? "" : "none";
   if (blocked) {
     $("elevMsg").textContent = "⛔ " + st.blocked;
@@ -481,12 +669,16 @@ function showElevation(st) {
   } else if (st.elevated === true) {
     w.style.display = "none";
   }
-  // ปลดล็อกแล้วต้องกดเริ่มคีย์ได้ทันที ไม่ต้องรอโพลรอบถัดไป (โพลหยุดไปแล้วตอนงานจบ)
-  if (!st.running) $("btnRun").disabled = blocked || st.elevated === false;
+  if (!st.running) setRunButtonsDisabled(blocked || st.elevated === false);
 }
 
 $("btnUnblock").addEventListener("click", async () => {
-  if (!confirm("ยืนยันว่าตรวจหน้าจอ HosXP แล้ว: ไม่มี dialog ค้าง และไม่มีรายการยาที่ค้างไม่ได้บันทึก ?")) return;
+  const ok = await askConfirm(
+    "ปลดล็อกเพื่อรันต่อ",
+    "ยืนยันว่าตรวจหน้าจอ HosXP แล้ว: ไม่มีกล่องข้อความค้าง และไม่มีรายการยาที่ค้างไม่ได้บันทึก?",
+    "✔ ปลดล็อก", "teal"
+  );
+  if (!ok) return;
   $("btnUnblock").disabled = true;
   $("unblockNote").textContent = "";
   try {
@@ -496,7 +688,7 @@ $("btnUnblock").addEventListener("click", async () => {
     const st = await (await fetch("/api/status")).json();
     showElevation(st);
     $("runError").textContent = "";
-    $("runPhase").textContent = "ปลดล็อกแล้ว — เลือกผู้ป่วยแล้วกดเริ่มคีย์ได้เลย";
+    showToast("ปลดล็อกเรียบร้อย — กดเริ่มคีย์ต่อได้เลย");
   } catch (e) {
     $("unblockNote").textContent = "ปลดล็อกไม่สำเร็จ: " + e.message;
   } finally {
@@ -504,23 +696,19 @@ $("btnUnblock").addEventListener("click", async () => {
   }
 });
 
-// ตัดให้เหลือแต่ตัวเลขและตัดศูนย์นำหน้า — ต้องให้ผลตรงกับ norm_id() ฝั่ง Python เป๊ะ
 function normId(v) {
   const d = String(v ?? "").replace(/\D/g, "");
   return d.replace(/^0+/, "") || (d ? "0" : "");
 }
 
 let lastStatusSig = "";
-
-// อัปเดตสถานะ "ทำแล้ว / ต้องตรวจเอง" ในตารางให้ตรงกับความจริงฝั่งเซิร์ฟเวอร์
-// (เดิมต้องสลับ ward ไปกลับถึงจะเห็นการเปลี่ยนแปลง เพราะตารางถูกวาดครั้งเดียวตอนดึงรายชื่อ)
 async function refreshStatuses() {
   if (!patients.length) return;
   const r = await fetch("/api/patients/status");
   if (!r.ok) return;
   const s = await r.json();
   const sig = JSON.stringify(s);
-  if (sig === lastStatusSig) return;    // ไม่มีอะไรเปลี่ยน ไม่ต้องวาดใหม่ให้ตารางกระพริบ
+  if (sig === lastStatusSig) return;
   lastStatusSig = sig;
   const doneAn = new Set(s.done_an), doneHn = new Set(s.done_hn);
   const revAn = new Set(s.review_an), revHn = new Set(s.review_hn);
@@ -533,27 +721,25 @@ async function refreshStatuses() {
 }
 
 async function poll() {
-  if (pollBusy) return;   // กันโพลซ้อนกันจน log ซ้ำบรรทัด
+  if (pollBusy) return;
   pollBusy = true;
   try {
     const st = await (await fetch("/api/status")).json();
     showElevation(st);
     const running = st.running && st.run_id === watchRunId;
-    // ซิงก์ช่องโหมดกับความจริงฝั่งเซิร์ฟเวอร์ — กันเข้าใจผิดว่ารอบนี้เป็นแค่ทดสอบ
-    if (running) $("chkDry").checked = !!st.dry_run;
-    $("chkDry").disabled = running;
     setModeBanner(!!st.dry_run, running);
 
     const total = st.total || 0, done = st.done || 0;
     $("progBar").style.width = total ? Math.round(100 * done / total) + "%" : "0%";
     $("progText").textContent =
       `คืบหน้า ${done}/${total} — สำเร็จ ${st.ok || 0} · พลาด ${st.fail || 0} · ข้าม ${st.skip || 0}`
-      + (st.allergy ? ` (ในนี้เป็นคนที่มีประวัติแพ้ยา ${st.allergy} คน)` : "");
+      + (st.allergy ? ` (แพ้ยา ${st.allergy} คน)` : "");
     $("curPatient").textContent = st.current ? `กำลังคีย์: AN ${st.current.an} ${st.current.ptname}` : "";
     if (running) {
       $("runPhase").textContent = (stopRequested || st.stop_requested)
-        ? "สั่งหยุดแล้ว — รอจบคนปัจจุบัน..."
+        ? "กำลังหยุดหลังจบคนนี้..."
         : (st.phase === "connect" ? "กำลังเชื่อม HosXP..." : "กำลังทำงาน...");
+      $("runPhase").className = "pill warn";
     }
 
     if (watchRunId) {
@@ -569,36 +755,92 @@ async function poll() {
       if (lr.logs.length) $("liveLog").scrollTop = $("liveLog").scrollHeight;
     }
 
-    // อัปเดตสถานะในตารางระหว่างรัน จะได้เห็นทีละคนว่าใครเสร็จแล้ว โดยไม่ต้องสลับ ward
     await refreshStatuses();
 
     if (!running) {
       clearInterval(pollTimer); pollTimer = null;
-      $("btnRun").disabled = (st.elevated === false) || !!st.blocked;
+      setRunButtonsDisabled((st.elevated === false) || !!st.blocked);
       $("btnStop").style.display = "none";
-      $("chkDry").disabled = false;
       if (st.run && st.run.status) {
         const labels = { done: "จบงานเรียบร้อย ✅", cancelled: "หยุดโดยผู้ใช้ ■", error: "จบด้วยข้อผิดพลาด ⚠" };
-        $("runPhase").textContent = (labels[st.run.status] || st.run.status)
-          + (st.run.message ? " — " + st.run.message : "");
+        $("runPhase").textContent = labels[st.run.status] || st.run.status;
+        $("runPhase").className = "pill " + (st.run.status === "done" ? "ok" : "warn");
       }
-      // สรุปหลังจบงาน: ใครถูกข้ามเพราะอะไรบ้าง (โดยเฉพาะกลุ่มแพ้ยาที่ต้องคีย์เอง)
       if (Array.isArray(st.summary) && st.summary.length) {
         $("runSummary").textContent = st.summary.join("\n");
         $("runSummary").style.display = "";
       }
     }
-  } catch (e) { /* โพลรอบถัดไป */ }
+  } catch (e) {}
   finally { pollBusy = false; }
 }
 
-// เปิดหน้าใหม่: เช็คสิทธิ์ และถ้ามีงานค้างรันอยู่ให้เกาะดูต่อ
+async function refreshPreflight(autoFetch = false) {
+  try {
+    const pf = await (await fetch("/api/preflight")).json();
+    inputMode = pf.input_mode || "input";
+
+    const el = $("pfElev");
+    el.textContent = pf.elevated ? "✅ สิทธิ์แอดมินพร้อม" : "⛔ สิทธิ์แอดมินไม่พอ";
+    el.className = "pill " + (pf.elevated ? "ok" : "err");
+
+    const db = $("pfDb");
+    if (pf.db_configured) {
+      db.textContent = "✅ ต่อ DB พร้อม";
+      db.className = "pill ok";
+      $("setupGuide").style.display = "none";
+    } else {
+      db.innerHTML = '⚠ ยังไม่ตั้งค่า DB (<a href="/settings" style="color:inherit;text-decoration:underline">ตั้งค่าเลย</a>)';
+      db.className = "pill warn";
+      $("setupGuide").style.display = "";
+    }
+
+    const hx = $("pfHosxp");
+    if (pf.ipd_form) {
+      hx.textContent = "✅ เปิด IPD Medication Profile แล้ว";
+      hx.className = "pill ok";
+    } else if (pf.hosxp_main) {
+      hx.textContent = "⚠ พบ HosXP — เปิดหน้า IPD Medication Profile";
+      hx.className = "pill warn";
+    } else {
+      hx.textContent = "⚠ ยังไม่พบหน้าต่าง HosXP";
+      hx.className = "pill warn";
+    }
+
+    const md = $("pfMode");
+    if (inputMode === "messages") {
+      md.textContent = "⚡ โหมดไม่แย่งเมาส์";
+      md.className = "pill info";
+      $("sideModeLabel").textContent = "โหมดไม่แย่งเมาส์ (messages)";
+    } else {
+      md.textContent = "🖱 โหมดเมาส์จริง";
+      md.className = "pill warn";
+      $("sideModeLabel").textContent = "โหมดเมาส์จริง (input)";
+    }
+    updateSelCount();
+
+    if (autoFetch && pf.db_configured) {
+      fetchDb();
+    }
+  } catch (e) {}
+}
+
+$("btnRecheck").addEventListener("click", () => {
+  refreshPreflight(false);
+  showToast("ตรวจสอบความพร้อมใหม่แล้ว");
+});
+
 (async () => {
   try {
     const st = await (await fetch("/api/status")).json();
     showElevation(st);
     if (st.running && st.run_id) watchRun(st.run_id);
   } catch (e) {}
+  await refreshPreflight(true);
+  // เช็คหน้าต่าง HosXP อัตโนมัติทุก 5 วินาทีเมื่อไม่ได้รัน (เปิดหน้า IPD ปุ๊บไฟเขียวทันที)
+  preflightTimer = setInterval(() => {
+    if (!pollTimer) refreshPreflight(false);
+  }, 5000);
 })();
 </script>
 </body>

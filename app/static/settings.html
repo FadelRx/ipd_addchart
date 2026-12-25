@@ -7,80 +7,364 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <h1>⚙ ตั้งค่า</h1>
-  <nav><a href="/">หน้าหลัก</a><a href="/logs">ประวัติการรัน</a></nav>
-</header>
-<main>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a href="/" class="brand">
+      <div class="brand-icon">💊</div>
+      <div>
+        <div class="brand-name">IPDaddChart</div>
+        <div class="brand-sub">ระบบคีย์ยา Continue IPD</div>
+      </div>
+    </a>
+    <div>
+      <p class="side-group-label">เมนูหลัก</p>
+      <nav class="side-nav">
+        <a href="/" class="side-link">🏥 คีย์ยา Continue</a>
+        <a href="/logs" class="side-link">📜 ประวัติการรัน</a>
+        <a href="/settings" class="side-link active">⚙ ตั้งค่าและเชื่อมต่อ</a>
+      </nav>
+    </div>
+    <div class="side-footer">
+      <div>การตั้งค่าถูกเก็บไว้ข้างไฟล์โปรแกรม</div>
+      <div>อัปเดตเวอร์ชันใหม่ค่าไม่หาย</div>
+    </div>
+  </aside>
 
-<div class="card">
-  <h2>settings.json ของเครื่องนี้</h2>
-  <div class="notice">
-    รหัสผ่าน (hosxp_db.password / hosxp_app.password) จะแสดงเป็นค่าว่างเสมอ —
-    ถ้า<b>ปล่อยว่าง</b>ระบบจะคงค่าเดิมไว้ ใส่ค่าใหม่เมื่อต้องการเปลี่ยนเท่านั้น<br>
-    จุดที่ต้องตั้งก่อนใช้งานครั้งแรก: <code>hosxp_db.user/password</code>, <code>hosxp_app.username/password</code>
-    และ map ปุ่ม <code>robot.steps.add_cont_button</code> ด้วย <code>tools\inspect_hosxp.py</code>
-  </div>
-  <textarea id="editor" class="json" spellcheck="false"></textarea>
-  <div class="row" style="margin-top:12px">
-    <button class="primary" id="btnSave">💾 บันทึก</button>
-    <button id="btnReload">โหลดใหม่</button>
-    <span id="msg" class="muted"></span>
-  </div>
-  <div class="error" id="err"></div>
+  <main class="content">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">ตั้งค่าและเชื่อมต่อระบบ</h1>
+        <p class="page-sub">กรอกข้อมูลฐานข้อมูล HOSxP และตั้งเปิดอัตโนมัติครั้งเดียว — ใช้ได้ทันทีทุกเช้า</p>
+      </div>
+      <div class="row">
+        <button id="btnExportCfg">📤 ส่งออกการตั้งค่า</button>
+        <button id="btnImportCfg">📥 นำเข้าจากเครื่องอื่น</button>
+        <input type="file" id="fileImportCfg" accept=".json" style="display:none">
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="rank-badge">1</span> เชื่อมต่อฐานข้อมูล HOSxP (อ่านรายชื่อผู้ป่วยอย่างเดียว)</h2>
+      <div class="form-grid">
+        <div class="field">
+          <label for="db_host">Host / IP เซิร์ฟเวอร์ HOSxP</label>
+          <input id="db_host" type="text" placeholder="เช่น 192.168.1.10">
+        </div>
+        <div class="field">
+          <label for="db_port">Port</label>
+          <input id="db_port" type="number" value="3306">
+        </div>
+        <div class="field">
+          <label for="db_name">ชื่อฐานข้อมูล (Database)</label>
+          <input id="db_name" type="text" value="hos">
+        </div>
+        <div class="field">
+          <label for="db_user">ชื่อผู้ใช้ (User)</label>
+          <input id="db_user" type="text" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="db_pass">รหัสผ่าน (Password)</label>
+          <input id="db_pass" type="password" autocomplete="new-password" placeholder="เว้นว่างถ้าไม่เปลี่ยน">
+          <small>ถ้าเคยบันทึกไว้แล้วปล่อยว่างได้ ระบบจะคงรหัสเดิมไว้</small>
+        </div>
+      </div>
+      <div class="row">
+        <button class="secondary" id="btnTestDb">🔌 ทดสอบการเชื่อมต่อ</button>
+        <span id="dbTestMsg" class="muted" style="font-weight:600"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="rank-badge">2</span> โหมดการทำงานของโรบอท</h2>
+      <div class="form-grid">
+        <div class="field">
+          <label for="input_mode">วิธีสั่งงานหน้าจอ HosXP</label>
+          <select id="input_mode">
+            <option value="messages">⚡ ส่งคำสั่งตรง (messages) — ใช้เครื่องทำงานอื่นระหว่างคีย์ได้</option>
+            <option value="input">🖱 ขยับเมาส์และกดคีย์จริง (input) — ห้ามแตะเมาส์ระหว่างคีย์</option>
+          </select>
+          <small>แนะนำให้ลองกด "🧪 ทดสอบก่อน" 1 ตึกเมื่อเปลี่ยนโหมด</small>
+        </div>
+        <div class="field">
+          <label for="app_exe">ที่อยู่ไฟล์โปรแกรม HosXP (ไม่บังคับ ถ้าเปิด HosXP เอง)</label>
+          <input id="app_exe" type="text" placeholder="%APPDATA%\BMS\HOSxPv3\hosmy.exe">
+        </div>
+      </div>
+      <details class="adv">
+        <summary>บัญชี Auto-login เข้าโปรแกรม HosXP (ใช้เฉพาะเมื่ออยากให้เปิด HosXP เอง)</summary>
+        <div class="form-grid" style="margin-top:10px">
+          <div class="field">
+            <label for="app_user">Username HosXP</label>
+            <input id="app_user" type="text" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="app_pass">Password HosXP</label>
+            <input id="app_pass" type="password" autocomplete="new-password" placeholder="เว้นว่างถ้าไม่เปลี่ยน">
+          </div>
+        </div>
+      </details>
+      <div class="row" style="margin-top:16px">
+        <button class="teal big" id="btnSaveForm">💾 บันทึกการตั้งค่า</button>
+        <a href="/" class="btn">← กลับหน้าหลัก</a>
+        <span id="msg" class="muted" style="font-weight:600;color:var(--green-ink)"></span>
+      </div>
+      <div class="error" id="err" style="margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="rank-badge">3</span> เปิดโปรแกรมอัตโนมัติตอนเปิดเครื่อง</h2>
+      <div class="notice info">
+        เมื่อเปิดใช้งาน โปรแกรมจะรันรออยู่เบื้องหลังทุกครั้งที่เปิดเครื่อง <b>โดยไม่มีหน้าต่าง UAC เด้งถามทุกวัน</b>
+        และสร้างไอคอน <b>IPDaddChart</b> บนหน้าจอให้กดเข้าใช้งานได้ทันที (ไม่คีย์ยาให้อัตโนมัติ)
+      </div>
+      <div class="row">
+        <span id="autoStatus" class="pill info">กำลังตรวจสอบ...</span>
+        <button class="primary" id="btnAutoEnable" style="display:none">⚡ เปิดใช้งานอัตโนมัติ + สร้างไอคอนหน้าจอ</button>
+        <button id="btnAutoDisable" style="display:none">ปิดการเปิดอัตโนมัติ</button>
+        <span id="autoMsg" class="muted" style="font-weight:600"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <details class="adv">
+        <summary>🛠 ตั้งค่าขั้นสูง (แก้ไข settings.json โดยตรง — สำหรับ IT / ผู้ดูแลระบบ)</summary>
+        <div class="notice" style="margin-top:10px">
+          รหัสผ่านที่บันทึกไว้แล้วจะแสดงเป็น <code>********</code> (คงไว้เหมือนเดิม = ไม่เปลี่ยนรหัส, ลบให้ว่าง = ล้างรหัสผ่าน)<br>
+          ปรับแต่ง selector ของหน้าจอ HosXP ได้ที่ <code>robot.ipd_form</code> และ <code>robot.steps.action_buttons</code>
+        </div>
+        <textarea id="editor" class="json" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:12px">
+          <button class="primary" id="btnSaveJson">💾 บันทึก JSON</button>
+          <button id="btnReload">โหลดใหม่</button>
+          <span id="jsonMsg" class="muted"></span>
+        </div>
+        <div class="error" id="jsonErr" style="margin-top:6px"></div>
+      </details>
+    </div>
+  </main>
 </div>
 
-</main>
+<div class="toast" id="toast"></div>
+
 <script>
 const $ = (id) => document.getElementById(id);
+const SECRET_MASK = "********";
+let currentCfg = null;
 
-let loaded = false;
+function showToast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(showToast._tm);
+  showToast._tm = setTimeout(() => t.classList.remove("show"), 3200);
+}
+
+function fillForm(cfg) {
+  const db = cfg.hosxp_db || {};
+  const app = cfg.hosxp_app || {};
+  const rob = cfg.robot || {};
+
+  $("db_host").value = db.host || "";
+  $("db_port").value = db.port || 3306;
+  $("db_name").value = db.database || "hos";
+  $("db_user").value = db.user || "";
+  $("db_pass").value = "";
+  $("db_pass").placeholder = db.password === SECRET_MASK
+    ? "•••••••• (มีรหัสเดิมอยู่แล้ว — เว้นว่างถ้าไม่เปลี่ยน)"
+    : "กรอกรหัสผ่านฐานข้อมูล";
+
+  $("input_mode").value = rob.input_mode || "input";
+  $("app_exe").value = app.exe_path || "";
+  $("app_user").value = app.username || "";
+  $("app_pass").value = "";
+  $("app_pass").placeholder = app.password === SECRET_MASK
+    ? "•••••••• (มีรหัสเดิมอยู่แล้ว — เว้นว่างถ้าไม่เปลี่ยน)"
+    : "รหัสผ่าน HosXP";
+
+  $("editor").value = JSON.stringify(cfg, null, 2);
+}
+
+function buildPayloadFromForm() {
+  const out = JSON.parse(JSON.stringify(currentCfg || {}));
+  out.hosxp_db = out.hosxp_db || {};
+  out.hosxp_db.host = $("db_host").value.trim();
+  out.hosxp_db.port = parseInt($("db_port").value, 10) || 3306;
+  out.hosxp_db.database = $("db_name").value.trim() || "hos";
+  out.hosxp_db.user = $("db_user").value.trim();
+  const dbPass = $("db_pass").value;
+  out.hosxp_db.password = dbPass || (currentCfg?.hosxp_db?.password === SECRET_MASK ? SECRET_MASK : "");
+
+  out.robot = out.robot || {};
+  out.robot.input_mode = $("input_mode").value;
+
+  out.hosxp_app = out.hosxp_app || {};
+  out.hosxp_app.exe_path = $("app_exe").value.trim();
+  out.hosxp_app.username = $("app_user").value.trim();
+  const appPass = $("app_pass").value;
+  out.hosxp_app.password = appPass || (currentCfg?.hosxp_app?.password === SECRET_MASK ? SECRET_MASK : "");
+  return out;
+}
 
 async function load() {
   $("err").textContent = ""; $("msg").textContent = "";
+  $("jsonErr").textContent = ""; $("jsonMsg").textContent = "";
   try {
     const r = await fetch("/api/settings");
     if (!r.ok) throw new Error(r.status + " " + r.statusText);
-    $("editor").value = JSON.stringify(await r.json(), null, 2);
-    loaded = true;
+    currentCfg = await r.json();
+    fillForm(currentCfg);
   } catch (e) {
-    loaded = false;
-    $("err").textContent = "โหลดการตั้งค่าไม่สำเร็จ: " + e.message + " — ห้ามกดบันทึกจนกว่าจะโหลดได้";
+    currentCfg = null;
+    $("err").textContent = "โหลดการตั้งค่าไม่สำเร็จ: " + e.message;
   }
 }
 
-$("btnReload").addEventListener("click", load);
-$("btnSave").addEventListener("click", async () => {
-  $("err").textContent = ""; $("msg").textContent = "";
-  if (!loaded) {
-    $("err").textContent = "ยังโหลดการตั้งค่าเดิมไม่สำเร็จ — กด 'โหลดใหม่' ก่อน ไม่งั้นอาจเขียนทับค่าเดิมทั้งหมด";
-    return;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse($("editor").value);
-  } catch (e) {
-    $("err").textContent = "JSON ไม่ถูกต้อง: " + e.message;
-    return;
-  }
+async function savePayload(payload, msgEl, errEl) {
+  errEl.textContent = ""; msgEl.textContent = "กำลังบันทึก...";
   try {
     const r = await fetch("/api/settings", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(parsed)
+      body: JSON.stringify(payload)
     });
     if (!r.ok) {
       let detail = r.status + " " + r.statusText;
       try { detail = (await r.json()).detail || detail; } catch (e) {}
       throw new Error(detail);
     }
-    $("msg").textContent = "บันทึกแล้ว ✅ (มีผลกับงานรอบถัดไป)";
-    load();
+    await load();
+    msgEl.textContent = "บันทึกเรียบร้อยแล้ว ✅";
+    showToast("บันทึกการตั้งค่าเรียบร้อย ✅");
   } catch (e) {
-    $("err").textContent = "บันทึกไม่สำเร็จ: " + e.message;
+    msgEl.textContent = "";
+    errEl.textContent = "บันทึกไม่สำเร็จ: " + e.message;
+  }
+}
+
+$("btnSaveForm").addEventListener("click", () => {
+  if (!currentCfg) { $("err").textContent = "ยังโหลดการตั้งค่าเดิมไม่สำเร็จ"; return; }
+  savePayload(buildPayloadFromForm(), $("msg"), $("err"));
+});
+
+$("btnSaveJson").addEventListener("click", () => {
+  if (!currentCfg) { $("jsonErr").textContent = "ยังโหลดการตั้งค่าเดิมไม่สำเร็จ"; return; }
+  let parsed;
+  try { parsed = JSON.parse($("editor").value); }
+  catch (e) { $("jsonErr").textContent = "JSON ไม่ถูกต้อง: " + e.message; return; }
+  savePayload(parsed, $("jsonMsg"), $("jsonErr"));
+});
+
+$("btnReload").addEventListener("click", load);
+
+// ส่งออก / นำเข้าการตั้งค่า (ไม่รวมรหัสผ่าน เพื่อความปลอดภัย)
+$("btnExportCfg").addEventListener("click", () => {
+  if (!currentCfg) return;
+  const blob = new Blob([JSON.stringify(currentCfg, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "ipdaddchart_settings.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  showToast("ดาวน์โหลดไฟล์ตั้งค่าแล้ว (ไม่รวมรหัสผ่าน)");
+});
+
+$("btnImportCfg").addEventListener("click", () => $("fileImportCfg").click());
+$("fileImportCfg").addEventListener("change", async () => {
+  const f = $("fileImportCfg").files[0];
+  if (!f) return;
+  try {
+    const parsed = JSON.parse(await f.text());
+    fillForm(parsed);
+    await savePayload(parsed, $("msg"), $("err"));
+    showToast("นำเข้าการตั้งค่าเรียบร้อย (กรอกรหัสผ่านเพิ่มหากจำเป็น)");
+  } catch (e) {
+    $("err").textContent = "นำเข้าไฟล์ไม่สำเร็จ: " + e.message;
+  }
+  $("fileImportCfg").value = "";
+});
+
+$("btnTestDb").addEventListener("click", async () => {
+  const m = $("dbTestMsg");
+  m.textContent = "กำลังทดสอบการเชื่อมต่อ...";
+  m.style.color = "var(--muted)";
+  $("btnTestDb").disabled = true;
+  try {
+    const payload = {
+      host: $("db_host").value.trim(),
+      port: parseInt($("db_port").value, 10) || 3306,
+      database: $("db_name").value.trim() || "hos",
+      user: $("db_user").value.trim(),
+      password: $("db_pass").value || (currentCfg?.hosxp_db?.password === SECRET_MASK ? SECRET_MASK : ""),
+    };
+    const r = await fetch("/api/settings/test_db", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    m.textContent = `✅ เชื่อมต่อสำเร็จ! (พบข้อมูล ${j.ward_count} ตึกในระบบ)`;
+    m.style.color = "var(--green-ink)";
+    showToast("เชื่อมต่อฐานข้อมูล HOSxP สำเร็จ ✅");
+  } catch (e) {
+    m.textContent = "❌ " + e.message;
+    m.style.color = "var(--coral-ink)";
+  } finally {
+    $("btnTestDb").disabled = false;
   }
 });
 
+async function loadAutostart() {
+  try {
+    const r = await fetch("/api/autostart");
+    const j = await r.json();
+    const st = $("autoStatus");
+    if (j.enabled) {
+      st.textContent = "✅ เปิดอัตโนมัติอยู่";
+      st.className = "pill ok";
+      $("btnAutoEnable").style.display = "none";
+      $("btnAutoDisable").style.display = "";
+    } else {
+      st.textContent = "ยังไม่ได้ตั้งเปิดอัตโนมัติ";
+      st.className = "pill warn";
+      $("btnAutoEnable").style.display = "";
+      $("btnAutoDisable").style.display = "none";
+    }
+    if (!j.elevated) {
+      $("btnAutoEnable").disabled = true;
+      $("btnAutoDisable").disabled = true;
+      $("autoMsg").textContent = "(ต้องรันด้วยสิทธิ์แอดมินจึงจะเปลี่ยนค่านี้ได้)";
+    }
+  } catch (e) {
+    $("autoStatus").textContent = "ตรวจสอบไม่ได้";
+  }
+}
+
+async function toggleAutostart(enable) {
+  $("autoMsg").textContent = "กำลังดำเนินการ...";
+  $("btnAutoEnable").disabled = true;
+  $("btnAutoDisable").disabled = true;
+  try {
+    const r = await fetch("/api/autostart", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enable })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    $("autoMsg").textContent = "✅ " + (j.message || "เรียบร้อย");
+    showToast(j.message || "อัปเดตการเปิดอัตโนมัติแล้ว");
+  } catch (e) {
+    $("autoMsg").textContent = "❌ " + e.message;
+  } finally {
+    $("btnAutoEnable").disabled = false;
+    $("btnAutoDisable").disabled = false;
+    loadAutostart();
+  }
+}
+
+$("btnAutoEnable").addEventListener("click", () => toggleAutostart(true));
+$("btnAutoDisable").addEventListener("click", () => toggleAutostart(false));
+
 load();
+loadAutostart();
 </script>
 </body>
 </html>
