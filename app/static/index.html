@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IPDaddChart — Add ยา Continue ผู้ป่วยใน</title>
+<link rel="icon" href="/static/app.ico">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -128,9 +129,16 @@
 
     <!-- Per-Ward Daily Summary Card -->
     <div class="card" id="wardSummaryCard" style="display:none">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <h2 style="margin:0">📊 สรุปผลการ Add ยาแยกตามตึก (วันนี้)</h2>
+        <div class="row">
+          <button class="sm secondary" id="btnCopyManual">📋 คัดลอกรายชื่อที่ต้องคีย์เอง</button>
+          <button class="sm" id="btnExportCsv">📥 ส่งออกสรุปรายตึก (CSV)</button>
+        </div>
+      </div>
       <details class="adv" open>
-        <summary style="font-size:15.5px;color:var(--ink)">📊 สรุปผลการ Add ยาแยกตามตึก (วันนี้) — คลิกแถวเพื่อเลือกตึก</summary>
-        <div class="tablewrap" style="max-height:280px;margin-top:10px">
+        <summary style="font-size:13px;color:var(--muted)">คลิกแถวตึกด้านล่างเพื่อสลับไปดูรายชื่อคนไข้ของตึกนั้น</summary>
+        <div class="tablewrap" style="max-height:280px;margin-top:8px">
           <table id="wardSummaryTable">
             <thead>
               <tr>
@@ -926,6 +934,87 @@ async function refreshPreflight(autoFetch = false) {
 $("btnRecheck").addEventListener("click", () => {
   refreshPreflight(false);
   showToast("ตรวจสอบความพร้อมใหม่แล้ว");
+});
+
+// คัดลอกรายชื่อคนที่ต้องคีย์เอง (แพ้ยา + ต้องตรวจเอง) ของตึกที่เลือก (หรือทุกตึกถ้ายังไม่เลือก)
+async function copyTextSafe(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(ta);
+  return ok;
+}
+
+$("btnCopyManual").addEventListener("click", async () => {
+  const scopeList = (wardFilter && wardFilter !== "*")
+    ? patients.filter(p => (String(p.ward_name || p.ward || "").trim() || NO_WARD) === wardFilter)
+    : patients;
+  const scopeName = (wardFilter && wardFilter !== "*") ? wardFilter : "ทุกตึก";
+  const allergyList = scopeList.filter(p => isRunnable(p) && p.has_allergy);
+  const reviewList = scopeList.filter(p => p.needs_review);
+  if (!allergyList.length && !reviewList.length) {
+    showToast(`ไม่มีคนไข้แพ้ยาหรือต้องตรวจเองใน ${scopeName} ✅`);
+    return;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const lines = [`รายชื่อที่ต้องคีย์เอง — ${scopeName} (${today})`];
+  if (allergyList.length) {
+    lines.push(`\n[⚠ แพ้ยา — ${allergyList.length} คน]`);
+    allergyList.forEach((p, idx) => {
+      const bed = p.bedno ? `เตียง ${p.bedno}` : "ไม่ระบุเตียง";
+      const ag = p.allergy_agents ? ` | แพ้ยา: ${p.allergy_agents}` : "";
+      lines.push(`${idx + 1}. ${bed} | HN ${p.hn} | ${p.ptname}${ag}`);
+    });
+  }
+  if (reviewList.length) {
+    lines.push(`\n[⚠ ต้องตรวจเอง — ${reviewList.length} คน]`);
+    reviewList.forEach((p, idx) => {
+      const bed = p.bedno ? `เตียง ${p.bedno}` : "ไม่ระบุเตียง";
+      lines.push(`${idx + 1}. ${bed} | HN ${p.hn} | AN ${p.an || "-"} | ${p.ptname}`);
+    });
+  }
+  await copyTextSafe(lines.join("\n"));
+  showToast(`คัดลอกรายชื่อแล้ว (${allergyList.length} แพ้ยา · ${reviewList.length} ต้องตรวจเอง) 📋`);
+});
+
+// ส่งออกตารางสรุปรายตึกเป็น CSV (UTF-8 BOM เปิดใน Excel ภาษาไทยไม่เพี้ยน)
+$("btnExportCsv").addEventListener("click", () => {
+  const groups = groupByWard();
+  if (!groups.length) { showToast("ยังไม่มีข้อมูลรายตึก"); return; }
+  const csvEsc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [
+    ["ตึก (Ward)", "Admit ทั้งหมด", "ทำแล้ววันนี้", "รอคีย์ (พร้อมคีย์)", "แพ้ยา (ข้าม)", "ไม่มียา (ข้าม)", "ต้องตรวจเอง", "ความคืบหน้า (%)"],
+  ];
+  let sumAll = 0, sumDone = 0, sumWait = 0, sumAl = 0, sumNd = 0, sumRev = 0;
+  groups.forEach(g => {
+    const list = g.idx.map(i => patients[i]);
+    const total = list.length;
+    const done = list.filter(p => p.done_today).length;
+    const wait = list.filter(isAutoChecked).length;
+    const al = list.filter(p => isRunnable(p) && p.has_allergy).length;
+    const nd = list.filter(p => isRunnable(p) && !p.has_allergy && p.drug_count === 0).length;
+    const rev = list.filter(p => p.needs_review).length;
+    const elig = done + wait;
+    const pct = elig ? Math.round(100 * done / elig) : "";
+    sumAll += total; sumDone += done; sumWait += wait; sumAl += al; sumNd += nd; sumRev += rev;
+    rows.push([g.ward, total, done, wait, al, nd, rev, pct]);
+  });
+  const totElig = sumDone + sumWait;
+  rows.push(["รวมทั้งหมด", sumAll, sumDone, sumWait, sumAl, sumNd, sumRev, totElig ? Math.round(100 * sumDone / totElig) : ""]);
+  const csv = "\uFEFF" + rows.map(r => r.map(csvEsc).join(",")).join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `ipd_ward_summary_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  showToast("ดาวน์โหลดสรุปรายตึก (CSV) แล้ว 📥");
 });
 
 (async () => {

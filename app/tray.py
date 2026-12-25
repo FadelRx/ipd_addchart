@@ -86,7 +86,25 @@ def start_tray(url: str, on_exit=None):
             hwnd = win32gui.CreateWindow(
                 wc.lpszClassName, "IPDaddChart", 0, 0, 0, 0, 0, 0, 0, hinst, None
             )
-            hicon = win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
+            hicon = None
+            try:
+                from pathlib import Path
+                from . import config
+
+                ico_path = (
+                    config.RESOURCE_DIR / "app" / "static" / "app.ico"
+                    if config.FROZEN
+                    else Path(__file__).resolve().parent / "static" / "app.ico"
+                )
+                if ico_path.exists():
+                    hicon = win32gui.LoadImage(
+                        0, str(ico_path), win32con.IMAGE_ICON, 0, 0,
+                        win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE,
+                    )
+            except Exception:
+                hicon = None
+            if not hicon:
+                hicon = win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
             flags = win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP
             nid = (hwnd, 0, flags, WM_TRAY, hicon, "IPDaddChart — ดับเบิลคลิกเพื่อเปิดหน้าเว็บ")
             win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, nid)

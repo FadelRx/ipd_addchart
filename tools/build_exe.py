@@ -88,6 +88,10 @@ def main() -> int:
     if not no_uac:
         args.insert(6, "--uac-admin")   # ขอสิทธิ์แอดมินเอง ไม่ต้องมี run.bat คอยยกสิทธิ์
 
+    ico = ROOT / "app" / "static" / "app.ico"
+    if ico.exists():
+        args += ["--icon", str(ico)]
+
     if with_config:
         cfg = ROOT / "config" / "settings.json"
         if not cfg.exists():
