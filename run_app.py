@@ -10,6 +10,7 @@
 หมายเหตุ: ไฟล์นี้ถูกแพ็กแบบ --noconsole จึงไม่มีหน้าต่างดำให้เห็น error
 ทุกความผิดพลาดตอนเริ่มโปรแกรมจึงต้องเด้งเป็นกล่องข้อความ + เขียนลงไฟล์ ไม่งั้นผู้ใช้จะงงว่าทำไมไม่ขึ้นอะไรเลย
 """
+import os
 import socket
 import sys
 import threading
@@ -142,6 +143,21 @@ def _serve(url: str, port: int, background: bool = False) -> int:
 
     def _request_exit():
         server.should_exit = True
+
+        def _force():
+            # ถ้าเบราว์เซอร์เปิด keep-alive ค้างไว้ uvicorn บน Windows อาจไม่ยอมปิดทันที
+            time.sleep(2.5)
+            server.force_exit = True
+            time.sleep(1.5)
+            try:
+                from app.runner import manager
+
+                manager.shutdown(timeout=15)
+            except Exception:
+                pass
+            os._exit(0)
+
+        threading.Thread(target=_force, daemon=True).start()
 
     start_tray(url, on_exit=_request_exit)
     if not background:
