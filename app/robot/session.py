@@ -7,6 +7,7 @@
 2. ทุกการอ่านข้อความจากหน้าต่างโปรแกรมอื่นต้องมี timeout (SendMessageTimeout)
 3. เลือกเฉพาะ control ที่มองเห็นจริง — หน้า IPD มีแท็บซ้อนกัน 6 แท็บที่พิกัดเดียวกัน
 """
+import os
 import re
 import threading
 import time
