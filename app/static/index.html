@@ -73,12 +73,16 @@
     <!-- KPI Summary Strip -->
     <div class="kpi-grid" id="kpiGrid" style="display:none">
       <div class="kpi-card k-blue">
-        <span class="kpi-label"><span class="dot dot-blue"></span> รอคีย์ (มียา)</span>
+        <span class="kpi-label"><span class="dot dot-blue"></span> รอคีย์ (พร้อมคีย์)</span>
         <span class="kpi-val" id="kpiWait">0</span>
       </div>
       <div class="kpi-card k-green">
         <span class="kpi-label"><span class="dot dot-green"></span> ทำแล้ววันนี้</span>
         <span class="kpi-val" id="kpiDone">0</span>
+      </div>
+      <div class="kpi-card k-coral">
+        <span class="kpi-label"><span class="dot dot-coral"></span> แพ้ยา (ข้ามอัตโนมัติ)</span>
+        <span class="kpi-val" id="kpiAllergy">0</span>
       </div>
       <div class="kpi-card k-gold">
         <span class="kpi-label"><span class="dot dot-gold"></span> ไม่มียา (ข้ามอัตโนมัติ)</span>
@@ -120,6 +124,30 @@
       </div>
       <div class="logbox" id="liveLog" style="margin-top:12px"></div>
       <div class="notice info" id="runSummary" style="display:none;margin-top:12px;white-space:pre-wrap;font-size:13.5px"></div>
+    </div>
+
+    <!-- Per-Ward Daily Summary Card -->
+    <div class="card" id="wardSummaryCard" style="display:none">
+      <details class="adv" open>
+        <summary style="font-size:15.5px;color:var(--ink)">📊 สรุปผลการ Add ยาแยกตามตึก (วันนี้) — คลิกแถวเพื่อเลือกตึก</summary>
+        <div class="tablewrap" style="max-height:280px;margin-top:10px">
+          <table id="wardSummaryTable">
+            <thead>
+              <tr>
+                <th>ตึก (Ward)</th>
+                <th>Admit</th>
+                <th>ทำแล้ว ✅</th>
+                <th>รอคีย์</th>
+                <th>แพ้ยา (ข้าม)</th>
+                <th>ไม่มียา (ข้าม)</th>
+                <th>ต้องตรวจเอง</th>
+                <th style="min-width:130px">ความคืบหน้า</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </details>
     </div>
 
     <!-- Patient List Card -->
@@ -242,7 +270,7 @@ function isRunnable(p) {
 }
 
 function isAutoChecked(p) {
-  return isRunnable(p) && p.drug_count !== 0;
+  return isRunnable(p) && p.drug_count !== 0 && !p.has_allergy;
 }
 
 function matchesSearch(p) {
@@ -273,9 +301,7 @@ function groupByWard() {
 function rowHtml(p, i) {
   const runnable = !!p[patientKey] && !p.needs_review;
   let status;
-  if (!p.needs_review && !p.done_today && runnable && p.drug_count === 0) {
-    status = '<span class="badge skip">ไม่มียา</span> <span class="muted">ข้ามอัตโนมัติ</span>';
-  } else if (p.needs_review) {
+  if (p.needs_review) {
     status = `<span class="badge fail">⚠ ต้องตรวจเอง</span> <span class="muted">${esc(p.done_info || "")}</span>` +
       `<div class="row" style="margin-top:4px;gap:6px">` +
       `<button class="sm" data-clear="${i}">ยายังไม่เข้า → ลองใหม่</button>` +
@@ -284,6 +310,14 @@ function rowHtml(p, i) {
     status = `<span class="badge done">✔ ทำแล้ว</span> <span class="muted">${esc(p.done_info || "")}</span>`;
   } else if (!runnable) {
     status = `<span class="badge fail">ไม่มี ${esc(patientKey.toUpperCase())}</span> <span class="muted">${esc(p.note || "")}</span>`;
+  } else if (p.has_allergy) {
+    const shortAgents = (p.allergy_agents || "").length > 42
+      ? (p.allergy_agents || "").slice(0, 42) + "…"
+      : (p.allergy_agents || "");
+    status = `<span class="badge fail" title="${esc(p.allergy_agents || "มีประวัติแพ้ยา")}">⚠ แพ้ยา (ข้ามอัตโนมัติ)</span>` +
+      (shortAgents ? `<div class="muted" style="font-size:11.5px;color:var(--coral-ink);margin-top:2px" title="${esc(p.allergy_agents)}">${esc(shortAgents)}</div>` : "");
+  } else if (p.drug_count === 0) {
+    status = '<span class="badge skip">ไม่มียา</span> <span class="muted">ข้ามอัตโนมัติ</span>';
   } else {
     status = '<span class="badge wait">รอคีย์</span>';
   }
@@ -343,8 +377,71 @@ function updateKpis(shown) {
   $("kpiGrid").style.display = patients.length ? "" : "none";
   $("kpiWait").textContent = list.filter(isAutoChecked).length;
   $("kpiDone").textContent = list.filter(p => p.done_today).length;
-  $("kpiNoDrug").textContent = list.filter(p => isRunnable(p) && p.drug_count === 0).length;
+  $("kpiAllergy").textContent = list.filter(p => isRunnable(p) && p.has_allergy).length;
+  $("kpiNoDrug").textContent = list.filter(p => isRunnable(p) && !p.has_allergy && p.drug_count === 0).length;
   $("kpiReview").textContent = list.filter(p => p.needs_review).length;
+}
+
+function renderWardSummary(groups) {
+  const card = $("wardSummaryCard");
+  if (!groups.length) { card.style.display = "none"; return; }
+  card.style.display = "";
+  const tb = $("wardSummaryTable").querySelector("tbody");
+  tb.innerHTML = "";
+  let sumAll = 0, sumDone = 0, sumWait = 0, sumAl = 0, sumNd = 0, sumRev = 0;
+
+  groups.forEach(g => {
+    const list = g.idx.map(i => patients[i]);
+    const total = list.length;
+    const done = list.filter(p => p.done_today).length;
+    const wait = list.filter(isAutoChecked).length;
+    const al = list.filter(p => isRunnable(p) && p.has_allergy).length;
+    const nd = list.filter(p => isRunnable(p) && !p.has_allergy && p.drug_count === 0).length;
+    const rev = list.filter(p => p.needs_review).length;
+    const eligible = done + wait;
+    const pct = eligible ? Math.round(100 * done / eligible) : (done ? 100 : 0);
+
+    sumAll += total; sumDone += done; sumWait += wait; sumAl += al; sumNd += nd; sumRev += rev;
+
+    const tr = document.createElement("tr");
+    tr.style.cursor = "pointer";
+    if (wardFilter === g.ward) tr.style.background = "var(--blue-bg)";
+    tr.innerHTML =
+      `<td><b>${esc(g.ward)}</b></td>` +
+      `<td>${total}</td>` +
+      `<td style="color:var(--green-ink);font-weight:700">${done}</td>` +
+      `<td style="color:var(--primary);font-weight:700">${wait}</td>` +
+      `<td style="color:var(--coral-ink)">${al || "-"}</td>` +
+      `<td style="color:var(--gold-ink)">${nd || "-"}</td>` +
+      `<td style="color:var(--coral-ink);font-weight:700">${rev || "-"}</td>` +
+      `<td><div style="display:flex;align-items:center;gap:8px">` +
+      `<div style="flex:1;height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden">` +
+      `<div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#2563EB,#10B981)"></div></div>` +
+      `<span style="font-size:12px;font-weight:700;min-width:34px;text-align:right">${eligible ? pct + "%" : "—"}</span></div></td>`;
+    tr.addEventListener("click", () => {
+      wardFilter = g.ward;
+      try { localStorage.setItem("ipdaddchart.lastWard", wardFilter); } catch (e) {}
+      renderTable();
+      $("listWrap").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    tb.appendChild(tr);
+  });
+
+  const totElig = sumDone + sumWait;
+  const totPct = totElig ? Math.round(100 * sumDone / totElig) : 0;
+  const ft = document.createElement("tr");
+  ft.style.background = "#f8fafc";
+  ft.style.fontWeight = "700";
+  ft.innerHTML =
+    `<td>รวมทั้งหมด (${groups.length} ตึก)</td>` +
+    `<td>${sumAll}</td>` +
+    `<td style="color:var(--green-ink)">${sumDone}</td>` +
+    `<td style="color:var(--primary)">${sumWait}</td>` +
+    `<td style="color:var(--coral-ink)">${sumAl}</td>` +
+    `<td style="color:var(--gold-ink)">${sumNd}</td>` +
+    `<td style="color:var(--coral-ink)">${sumRev}</td>` +
+    `<td>${totElig ? totPct + "% (" + sumDone + "/" + totElig + ")" : "—"}</td>`;
+  tb.appendChild(ft);
 }
 
 function renderTable() {
@@ -352,6 +449,7 @@ function renderTable() {
   tb.innerHTML = "";
   const all = groupByWard();
   renderWardChips(all);
+  renderWardSummary(all);
   const shown = shownGroups(all);
   updateKpis(shown);
 

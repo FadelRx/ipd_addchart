@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, db
 from .excel_io import parse_patients
-from .hosxp_db import attach_drug_counts, fetch_admitted, test_connection
+from .hosxp_db import attach_allergies, attach_drug_counts, fetch_admitted, test_connection
 from .patients import is_done, needs_review, norm_id
 from .runner import manager
 from .winutil import (
@@ -109,12 +109,14 @@ def api_patients_db():
     except Exception as e:
         raise HTTPException(502, f"ต่อฐานข้อมูล HOSxP ไม่ได้: {e}")
     drug_error = attach_drug_counts(cfg, rows)
+    allergy_error = attach_allergies(cfg, rows)
     return {
         "source": "db",
         "patient_key": _patient_key(),
         "patients": _annotate_done(rows),
         "filter_stats": stats,
         "drug_count_error": drug_error,
+        "allergy_error": allergy_error,
     }
 
 
@@ -170,7 +172,9 @@ def api_patients_excel(file: UploadFile = File(...)):
             db_lookup_error = str(e)
 
     key_field = _patient_key()
-    drug_error = attach_drug_counts(config.load_settings().get("hosxp_db", {}), rows)
+    db_cfg = config.load_settings().get("hosxp_db", {})
+    drug_error = attach_drug_counts(db_cfg, rows)
+    allergy_error = attach_allergies(db_cfg, rows)
     return {
         "source": "excel",
         "patient_key": key_field,
@@ -180,6 +184,7 @@ def api_patients_excel(file: UploadFile = File(...)):
         "missing_key_count": sum(1 for r in rows if not r.get(key_field)),
         "db_lookup_error": db_lookup_error,
         "drug_count_error": drug_error,
+        "allergy_error": allergy_error,
     }
 
 

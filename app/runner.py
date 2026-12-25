@@ -163,6 +163,19 @@ class JobManager:
                 line += f" / AN {p.get('an')}"
             return line + (f" — {name}" if name else "")
 
+        ward_stats = {}
+
+        def _ward_of(p: dict) -> str:
+            return str(p.get("ward_name") or p.get("ward") or "").strip() or "(ไม่ระบุ ward)"
+
+        def _count_ward(p: dict, kind_key: str, is_allergy: bool = False) -> None:
+            w = _ward_of(p)
+            st = ward_stats.setdefault(w, {"ward": w, "total": 0, "ok": 0, "skip": 0, "allergy": 0, "fail": 0})
+            st["total"] += 1
+            st[kind_key] += 1
+            if is_allergy:
+                st["allergy"] += 1
+
         def note(bucket: str, p: dict, detail: str = "") -> None:
             report[bucket].append(who(p) + (f" ({detail})" if detail else ""))
 
@@ -174,6 +187,14 @@ class JobManager:
             if report["allergy"]:
                 head += f" — ในจำนวนนี้ข้ามเพราะแพ้ยา {len(report['allergy'])} คน"
             lines = [head]
+            if ward_stats:
+                lines.append("สรุปผลแยกตามตึก:")
+                for w in sorted(ward_stats.keys()):
+                    ws = ward_stats[w]
+                    al = f" (แพ้ยา {ws['allergy']})" if ws["allergy"] else ""
+                    lines.append(
+                        f"    • {ws['ward']}: สำเร็จ {ws['ok']} · ข้าม {ws['skip']}{al} · พลาด {ws['fail']} จากทั้งหมด {ws['total']} คน"
+                    )
             for key, title in (
                 ("allergy", "ข้ามเพราะมีคำเตือน/Note เรื่องแพ้ยา (ไม่ได้เพิ่มยาให้ ต้องคีย์เอง)"),
                 ("review", "ต้องให้เภสัชกรเข้าไปอ่านและตัดสินใจเอง"),
@@ -410,6 +431,7 @@ class JobManager:
                     # ถึงตรงนี้ = ยาถูกบันทึกใน HosXP แล้ว (ย้อนกลับไม่ได้)
                     # ห้ามให้ exception หลังจากนี้ตกไปเป็น fail ธรรมดา เพราะจะกลายเป็นคีย์ซ้ำรอบหน้า
                     ok += 1
+                    _count_ward(p, "ok")
                     consecutive_fails = 0
                     if not dry_run:
                         marked, mark_err = mark(p, "done")
@@ -431,7 +453,9 @@ class JobManager:
                     skip += 1
                     consecutive_fails = 0
                     reason = getattr(payload, "reason", "") or "อื่น ๆ"
-                    note("allergy" if "แพ้" in reason else "skip", p, reason)
+                    is_al = "แพ้" in reason
+                    _count_ward(p, "skip", is_allergy=is_al)
+                    note("allergy" if is_al else "skip", p, reason)
                     safe_log("popup", "skip", f"[{reason}] {payload}")
 
                 elif kind == "review":
@@ -440,6 +464,7 @@ class JobManager:
                     fail += 1
                     consecutive_fails = 0  # ไม่ใช่อาการระบบพัง จึงไม่นับเข้า circuit breaker
                     reason = getattr(payload, "reason", "") or "ต้องตรวจเอง"
+                    _count_ward(p, "fail", is_allergy=("แพ้" in reason))
                     marked, mark_err = mark(p, "unknown")
                     detail = str(payload)
                     if not marked:
@@ -454,6 +479,7 @@ class JobManager:
                     # กดบันทึกไปแล้วแต่ไม่รู้ว่าสำเร็จหรือไม่ — ห้ามลองใหม่ ห้ามเดา
                     # ต้องจดว่า "ไม่รู้ผล" เพื่อไม่ให้รอบหน้าคีย์ซ้ำให้คนนี้อัตโนมัติ แล้วไปคนถัดไป
                     fail += 1
+                    _count_ward(p, "fail")
                     consecutive_fails = 0
                     marked, mark_err = mark(p, "unknown")
                     detail = str(payload)
@@ -464,12 +490,15 @@ class JobManager:
 
                 else:
                     fail += 1
+                    _count_ward(p, "fail")
                     consecutive_fails += 1
                     note("fail", p)
                     safe_log("finish", "fail", str(payload))
 
                 self._set(
-                    done=i + 1, ok=ok, fail=fail, skip=skip, allergy=len(report["allergy"])
+                    done=i + 1, ok=ok, fail=fail, skip=skip,
+                    allergy=len(report["allergy"]),
+                    ward_stats=list(ward_stats.values()),
                 )
 
                 # abort_after = 0 คือ "ไม่หยุดงานเอง" ตามนโยบายห้ามหยุด process

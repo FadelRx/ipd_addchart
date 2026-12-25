@@ -258,3 +258,67 @@ def test_connection(cfg: dict) -> dict:
         return {"ok": True, "ward_count": ward_count}
     finally:
         conn.close()
+
+
+def attach_allergies(cfg: dict, rows: list) -> str:
+    """เติมข้อมูลประวัติแพ้ยาจากตาราง opd_allergy ให้แต่ละแถว (อ่านอย่างเดียว)
+
+    เติมฟิลด์:
+      - has_allergy: bool (True = มีประวัติแพ้ยาที่ยังไม่ถูกยกเลิก)
+      - allergy_count: int
+      - allergy_agents: str (รายชื่อยาที่แพ้ คั่นด้วย ', ')
+    คืนข้อความ error ถ้าดึงไม่ได้ (ไม่ล้มการดึงรายชื่อผู้ป่วย)
+    """
+    for r in rows:
+        r["has_allergy"] = False
+        r["allergy_count"] = 0
+        r["allergy_agents"] = ""
+
+    hns = sorted({str(r.get("hn") or "").strip() for r in rows if str(r.get("hn") or "").strip()})
+    if not hns or not cfg.get("user") or not cfg.get("host"):
+        return ""
+
+    by_hn = {}
+    by_norm = {}
+    try:
+        conn = _connect(cfg)
+        try:
+            with conn.cursor() as cur:
+                chunk_size = 500
+                for i in range(0, len(hns), chunk_size):
+                    chunk = hns[i : i + chunk_size]
+                    ph = ",".join(["%s"] * len(chunk))
+                    sql = (
+                        "SELECT hn, "
+                        "GROUP_CONCAT(DISTINCT TRIM(agent) ORDER BY agent SEPARATOR ', ') AS agents, "
+                        "COUNT(DISTINCT TRIM(agent)) AS cnt "
+                        f"FROM opd_allergy WHERE hn IN ({ph}) "
+                        "AND agent IS NOT NULL AND TRIM(agent) <> '' "
+                        "AND (allergy_cancel_status IS NULL OR allergy_cancel_status <> 'Y') "
+                        "GROUP BY hn"
+                    )
+                    cur.execute(sql, chunk)
+                    for hit in cur.fetchall():
+                        hn_val = str(hit.get("hn") or "").strip()
+                        info = {
+                            "cnt": int(hit.get("cnt") or 0),
+                            "agents": str(hit.get("agents") or "").strip(),
+                        }
+                        if info["cnt"] > 0:
+                            by_hn[hn_val] = info
+                            norm = hn_val.lstrip("0")
+                            if norm:
+                                by_norm[norm] = info
+        finally:
+            conn.close()
+    except Exception as e:
+        return str(e)
+
+    for r in rows:
+        hn_val = str(r.get("hn") or "").strip()
+        hit = by_hn.get(hn_val) or by_norm.get(hn_val.lstrip("0"))
+        if hit:
+            r["has_allergy"] = True
+            r["allergy_count"] = hit["cnt"]
+            r["allergy_agents"] = hit["agents"]
+    return ""
